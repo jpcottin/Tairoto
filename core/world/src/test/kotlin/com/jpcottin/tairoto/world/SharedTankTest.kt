@@ -167,7 +167,26 @@ class SharedTankTest {
         lagoon.assertEachSimulatedOnce()
     }
 
-    @Test fun `a device that leaves hands everything over at once`() = runTest {
+    @Test fun `a device too busy to tick through its whole lease says it was out of touch, and when`() = runTest(timeout = 2.minutes) {
+        val lagoon = lagoon(listOf(phone, phone), chromis(20))
+        lagoon.start()
+        advanceTimeBy(6_000)
+        val (_, peer) = lagoon.devices
+        assertTrue(peer.shared!!.status.value.connected)
+        val before = peer.shared!!.sharedNow()
+        val seen = peer.events.size
+        // Stalled for 3 s: no tick ran, so it never saw its lease while it was running out.
+        peer.clockOffsetS += 3.0
+        advanceTimeBy(2_000)
+        val fences = peer.events.drop(seen).filterIsInstance<ShareEvent.Fenced>()
+        assertEquals("out of touch, then back: $fences", listOf(true, false), fences.map { it.fenced })
+        val out = fences.first()
+        // It ran out during the stall (6 s to 9 s on this device's clock), not when the next tick noticed.
+        assertTrue("stamped when the lease ran out (${out.t}), during the stall from $before", out.t > before && out.t < before + 2.5)
+        lagoon.assertNeverTwice()
+    }
+
+        @Test fun `a device that leaves hands everything over at once`() = runTest {
         val lagoon = lagoon(listOf(phone, phone), chromis(30))
         lagoon.start()
         advanceTimeBy(6_000)

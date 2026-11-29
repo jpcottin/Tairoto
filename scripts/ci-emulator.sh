@@ -53,8 +53,17 @@ fi
 
 # adb first: a fresh machine makes its key when the server first starts, and the emulator
 # trusts the key it finds when it boots; the other way round, adb is never let in.
+# EMULATOR picks the emulator binary: the classic one ($sdk/emulator) by default, or the new
+# one, in preview for now (sdkmanager --channel=3 "emulators/latest"), with
+# EMULATOR=$sdk/emulators/latest/emulator.
+# Set but empty is a mistake upstream (an install that failed), not a request for the classic one.
+if [ "${EMULATOR+set}" = set ] && [ -z "$EMULATOR" ]; then echo "EMULATOR is set but empty" >&2; exit 1; fi
+emulator="${EMULATOR:-$sdk/emulator/emulator}"
+[ -x "$emulator" ] || { echo "no emulator at $emulator" >&2; exit 1; }
+version=$("$emulator" -version 2>/dev/null || true)
+echo "$version" | grep -m1 -i "emulator version" || true
 adb start-server > /dev/null 2>&1 || true
-"$sdk/emulator/emulator" -avd "$AVD" -port "$PORT" -gpu lavapipe -no-window -no-snapshot \
+"$emulator" -avd "$AVD" -port "$PORT" -gpu lavapipe -no-window -no-snapshot \
     -no-audio -no-boot-anim -camera-back none -camera-front none > "${LOG:-/tmp/$AVD.log}" 2>&1 &
 log="${LOG:-/tmp/$AVD.log}"
 booted() { [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
