@@ -2,6 +2,21 @@ package com.jpcottin.tairoto.wear
 
 import android.content.Context
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -72,7 +87,7 @@ fun TimeOfDay.label(): String = when (this) {
 fun SettingsButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
         modifier
-            .size(36.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .background(Deep.copy(alpha = 0.55f))
             .border(1.dp, Foam.copy(alpha = 0.35f), CircleShape)
@@ -81,7 +96,7 @@ fun SettingsButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
             .testTag(WristTags.SETTINGS),
         contentAlignment = Alignment.Center,
     ) {
-        Gear(Modifier.size(18.dp))
+        Gear(Modifier.size(20.dp))
     }
 }
 
@@ -107,16 +122,31 @@ private fun Gear(modifier: Modifier) {
  */
 @Composable
 fun WristSettingsPanel(timeOfDay: TimeOfDay, onChoose: (TimeOfDay) -> Unit, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val focus = remember { FocusRequester() }
     Box(
         modifier
             .fillMaxSize()
             .background(Deep.copy(alpha = 0.72f))
+            // The lagoon underneath gets no touch while the settings are open (a tap would feed it).
+            .pointerInput(Unit) { detectTapGestures { } }
             .testTag(WristTags.PANEL),
         contentAlignment = Alignment.Center,
     ) {
-        // A round screen: everything stays within the middle 70 % of its width.
+        // A round screen: everything stays within the middle 70 % of its width, and scrolls (a finger,
+        // or the crown) when it is taller than the screen: a small watch, or a large font.
         Column(
-            Modifier.fillMaxWidth(0.7f),
+            Modifier
+                .fillMaxWidth(0.7f)
+                .onRotaryScrollEvent {
+                    scope.launch { scroll.scrollBy(it.verticalScrollPixels) }
+                    true
+                }
+                .focusRequester(focus)
+                .focusable()
+                .verticalScroll(scroll)
+                .padding(vertical = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -133,6 +163,8 @@ fun WristSettingsPanel(timeOfDay: TimeOfDay, onChoose: (TimeOfDay) -> Unit, onCl
             Pill("Done", filled = false, onClick = onClose, modifier = Modifier.padding(top = 2.dp).testTag(WristTags.DONE), quiet = true)
         }
     }
+    // The crown scrolls the settings while they are open (it zooms the lagoon again once they close).
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }
 
 @Composable
@@ -148,6 +180,8 @@ private fun Pill(text: String, filled: Boolean, onClick: () -> Unit, modifier: M
         ),
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .wrapContentHeight(Alignment.CenterVertically)
             .clip(shape)
             .background(if (filled) SeaGlass else Color.Transparent)
             .border(1.dp, Foam.copy(alpha = if (quiet) 0.2f else 0.4f), shape)

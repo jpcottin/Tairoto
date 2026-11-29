@@ -5,6 +5,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.width
@@ -54,6 +55,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -153,7 +155,16 @@ fun TankScreen(
     val edgeBandPx = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
     val edgeTallPx = with(androidx.compose.ui.platform.LocalDensity.current) { 200.dp.toPx() }
 
-    Box(Modifier.fillMaxSize().background(Ocean.Deep)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Ocean.Deep)
+            // A key pressed is a touch too: on a TV the faded buttons come back with the remote.
+            .onPreviewKeyEvent {
+                vm.touched()
+                false
+            },
+    ) {
         AndroidExternalSurface(Modifier.fillMaxSize().testTag(TankTags.SURFACE)) {
             onSurface { surface, width, height ->
                 vm.onSurface(surface, width, height, dpi(width, height, metrics.xdpi), dpi(width, height, metrics.ydpi))
@@ -185,14 +196,27 @@ fun TankScreen(
         } else if (state.edit.active) {
             EditOverlay(
                 state.edit, actions,
-                Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(14.dp),
+                Modifier
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(14.dp)
+                    // As from the buttons: Down past the bar goes back to the water, to net or pick.
+                    .onKeyEvent { e ->
+                        if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown && !focusManager.moveFocus(FocusDirection.Down)) {
+                            runCatching { remote.focus.requestFocus() }
+                            true
+                        } else {
+                            false
+                        }
+                    },
             )
         } else {
             // Shared and left alone, the buttons fade: the picture runs on across the screens without them.
-            val hud by androidx.compose.animation.core.animateFloatAsState(if (state.hudHidden) 0f else 1f, androidx.compose.animation.core.tween(700), label = "hud")
-            if (hud > 0f) TankHud(
+            val hud = androidx.compose.animation.core.animateFloatAsState(if (state.hudHidden) 0f else 1f, androidx.compose.animation.core.tween(700), label = "hud")
+            // The fade itself is read only in the layer; composition only asks whether anything shows.
+            val shown by remember { androidx.compose.runtime.derivedStateOf { hud.value > 0f } }
+            if (shown) TankHud(
                 modifier = Modifier
-                    .graphicsLayer { alpha = hud }
+                    .graphicsLayer { alpha = hud.value }
                     // Down past the last button goes back to the water (it fills the screen, so no button lies "below").
                     .onKeyEvent { e ->
                         if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown && !focusManager.moveFocus(FocusDirection.Down)) {
@@ -386,15 +410,17 @@ private fun TitlePill(total: Int) {
 }
 
 @Composable
-private fun GlassIconButton(onClick: () -> Unit, label: String, tag: String, icon: @Composable () -> Unit) {
+internal fun GlassIconButton(onClick: () -> Unit, label: String, tag: String, enabled: Boolean = true, icon: @Composable () -> Unit) {
     val interaction = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        enabled = enabled,
         color = Ocean.Glass,
+        // Brighter when it has the focus (a TV remote, a keyboard).
         border = com.jpcottin.tairoto.ui.theme.glassBorder(interaction),
         interactionSource = interaction,
         shape = CircleShape,
-        modifier = Modifier.size(48.dp).testTag(tag).semantics { contentDescription = label },
+        modifier = Modifier.size(48.dp).alpha(if (enabled) 1f else 0.4f).testTag(tag).semantics { contentDescription = label },
     ) {
         Box(contentAlignment = Alignment.Center) { icon() }
     }
