@@ -37,6 +37,8 @@ import androidx.compose.foundation.AndroidExternalSurface
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +85,8 @@ object TankTags {
     const val HINT = "tank_hint"
     const val STATS = "tank_stats"
     const val ZOOM = "tank_zoom"
+    const val ZOOM_IN = "tank_zoom_in"
+    const val ZOOM_OUT = "tank_zoom_out"
     const val UNSUPPORTED = "tank_unsupported"
     const val ARRANGE_HINT = "tank_arrange_hint"
 }
@@ -200,6 +204,12 @@ fun TankScreen(
                     },
                 state = state,
                 keysHint = television || remote.at != null,
+                television = television,
+                // A TV remote has no + or -: the buttons zoom about the cursor, or the middle of the screen.
+                onZoom = { factor ->
+                    val at = remote.at ?: Vec2(remote.size.width / 2f, remote.size.height / 2f)
+                    vm.zoom(at, factor)
+                },
                 onAdd = onOpenSpecies,
                 onSettings = onOpenSettings,
                 onArrange = { vm.setEditing(true) },
@@ -237,6 +247,9 @@ fun TankHud(
     modifier: Modifier = Modifier,
     /** The lagoon is driven by keys (a TV, or the water has had them): the hint is about the keys. */
     keysHint: Boolean = false,
+    /** On a TV: zoom buttons in the bar, for a remote with no keys to zoom with, and a hint about them. */
+    television: Boolean = false,
+    onZoom: (factor: Float) -> Unit = {},
     onArrange: () -> Unit = {},
     onShare: () -> Unit = {},
     onArrangeScreens: () -> Unit = {},
@@ -246,6 +259,14 @@ fun TankHud(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Box(Modifier.weight(1f)) { TitlePill(state.total) }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (television) {
+                        GlassIconButton({ onZoom(1f / HUD_ZOOM_STEP) }, "Zoom out", TankTags.ZOOM_OUT) {
+                            Icon(Icons.Outlined.ZoomOut, null, Modifier.size(24.dp), tint = Ocean.Foam)
+                        }
+                        GlassIconButton({ onZoom(HUD_ZOOM_STEP) }, "Zoom in", TankTags.ZOOM_IN) {
+                            Icon(Icons.Outlined.ZoomIn, null, Modifier.size(24.dp), tint = Ocean.Foam)
+                        }
+                    }
                     GlassIconButton(onArrange, "Arrange the lagoon", EditTags.ARRANGE) {
                         Icon(Icons.Outlined.Edit, null, Modifier.size(22.dp), tint = Ocean.Foam)
                     }
@@ -308,7 +329,8 @@ fun TankHud(
             ) {
                 // With keys (a TV remote, a keyboard), the hint is about the keys.
                 Text(
-                    if (keysHint) "Arrows move  ·  OK taps the glass  ·  Hold OK for a pellet  ·  F feeds"
+                    if (television) "Arrows move  ·  OK taps the glass  ·  Hold OK for a pellet  ·  Up for the zoom buttons"
+                    else if (keysHint) "Arrows move  ·  OK taps the glass  ·  Hold OK for a pellet  ·  F feeds  ·  + − zoom"
                     else "Drag to sprinkle food  ·  Hold for a pellet  ·  Pinch to explore",
                     style = MaterialTheme.typography.labelLarge,
                     color = Ocean.Foam,
@@ -404,6 +426,9 @@ fun StatsPanel(stats: EngineStats, tier: QualityTier, gpu: String, thermalHeadro
         }
     }
 }
+
+/** One press of a zoom button: a quarter closer, or farther. */
+private const val HUD_ZOOM_STEP = 1.25f
 
 /** Shows the zoom for a moment after it changes. */
 @Composable

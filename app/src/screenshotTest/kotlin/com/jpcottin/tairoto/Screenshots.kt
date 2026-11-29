@@ -76,6 +76,13 @@ fun HudTablet() {
 }
 
 @PreviewTest
+@Preview(name = "tv", device = "spec:width=960dp,height=540dp,dpi=320")
+@Composable
+fun HudTelevision() {
+    TairotoTheme { WaterBackdrop { TankHud(TankUiState(ready = true, total = 40, hintVisible = true), {}, {}, keysHint = true, television = true) } }
+}
+
+@PreviewTest
 @Preview(name = "no vulkan", widthDp = 411, heightDp = 891)
 @Composable
 fun HudNoVulkan() {

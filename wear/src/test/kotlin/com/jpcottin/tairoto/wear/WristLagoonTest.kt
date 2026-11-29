@@ -7,6 +7,7 @@ import com.jpcottin.tairoto.engine.FoodKind
 import com.jpcottin.tairoto.engine.TankEngine
 import com.jpcottin.tairoto.world.Camera
 import com.jpcottin.tairoto.world.CreatureSpec
+import com.jpcottin.tairoto.world.Daylight
 import com.jpcottin.tairoto.world.DecorKind
 import com.jpcottin.tairoto.world.DecorSpec
 import com.jpcottin.tairoto.world.EntityId
@@ -16,6 +17,7 @@ import com.jpcottin.tairoto.world.SimOutput
 import com.jpcottin.tairoto.world.Skin
 import com.jpcottin.tairoto.world.Species
 import com.jpcottin.tairoto.world.TankSize
+import com.jpcottin.tairoto.world.TimeOfDay
 import com.jpcottin.tairoto.world.Vec2
 import com.jpcottin.tairoto.world.Viewport
 import org.junit.Assert.assertEquals
@@ -40,6 +42,8 @@ class WristLagoonTest {
         override fun setQuality(tier: QualityTier) { lastQuality = tier }
         override fun setDeterministic(on: Boolean, seed: Long) = Unit
         override fun setPaused(paused: Boolean) { this.paused = paused }
+        var light: Daylight? = null
+        override fun setDaylight(daylight: Daylight) { light = daylight }
         override fun spawn(creature: CreatureSpec, species: Species, ghost: Boolean, skin: Skin?) { creatures[creature.id] = creature }
         override fun remove(id: EntityId) { creatures.remove(id) }
         override fun clear() = creatures.clear()
@@ -100,5 +104,30 @@ class WristLagoonTest {
         val (again, e2) = WristLagoon(Engine(), kept).also { it.onScreen(454, 454, 330f) }.let { it to null }
         assertEquals(kept.creatures.map { it.id }, again.scene!!.creatures.map { it.id })
         assertEquals(null, e2)
+    }
+
+    @Test fun `day and night follow the watch's clock, or the choice in its settings`() {
+        val engine = Engine()
+        val lagoon = WristLagoon(engine, random = Random(3), localHours = { 23f })
+        lagoon.onScreen(454, 454, 330f)
+        assertEquals(TimeOfDay.LOCAL, lagoon.timeOfDay)
+        assertTrue("night at 11 pm: ${engine.light}", engine.light!!.light < 0.2f)
+        lagoon.setTimeOfDay(TimeOfDay.DAY)
+        assertEquals(Daylight.NOON, engine.light)
+        lagoon.pause()
+        lagoon.resume()
+        assertEquals("kept across a pause", Daylight.NOON, engine.light)
+        lagoon.setTimeOfDay(TimeOfDay.NIGHT)
+        assertEquals(0f, engine.light!!.light, 0f)
+    }
+
+    @Test fun `a lagoon made with a choice keeps it from the start`() {
+        val engine = Engine()
+        WristLagoon(engine, random = Random(3), localHours = { 23f }, timeOfDay = TimeOfDay.DAY).onScreen(454, 454, 330f)
+        assertEquals(Daylight.NOON, engine.light)
+    }
+
+    @Test fun `each choice has a name on the watch`() {
+        assertEquals(listOf("Local time", "Always day", "Always night"), TimeOfDay.entries.map { it.label() })
     }
 }

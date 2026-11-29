@@ -164,6 +164,23 @@ class ComponentsTest {
         assertEquals(1, settings)
     }
 
+    @Test fun onATvTheBarHasZoomButtons() {
+        val zooms = ArrayList<Float>()
+        compose.setContent {
+            TairotoTheme { Box { TankHud(TankUiState(ready = true, hintVisible = true), {}, {}, keysHint = true, television = true, onZoom = { zooms += it }) } }
+        }
+        compose.onNodeWithTag(TankTags.ZOOM_IN).performClick()
+        compose.onNodeWithTag(TankTags.ZOOM_OUT).performClick()
+        assertEquals(2, zooms.size)
+        assertTrue("in, then out: $zooms", zooms[0] > 1f && zooms[1] < 1f)
+        compose.onNodeWithText("Up for the zoom buttons", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun offATvThereAreNoZoomButtons() {
+        compose.setContent { TairotoTheme { Box { TankHud(TankUiState(ready = true), {}, {}) } } }
+        compose.onNodeWithTag(TankTags.ZOOM_IN).assertDoesNotExist()
+    }
+
     @Test fun aLongGpuNameNeverPushesTheButtonsAway() {
         compose.setContent {
             TairotoTheme {
