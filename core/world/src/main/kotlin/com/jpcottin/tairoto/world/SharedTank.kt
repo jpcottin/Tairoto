@@ -362,7 +362,14 @@ class SharedTank(
      * when a busy device got round to it).
      */
     suspend fun edgeSwipe(edge: Edge, alongMm: Float, entering: Boolean, agoS: Double = 0.0) =
-        toHost(Msg.EdgeSwipe(self, edge, alongMm, entering, sharedNow() - agoS.coerceAtLeast(0.0)))
+        toHost(Msg.EdgeSwipe(self, edge, alongMm, entering, sharedNow() - agoS.coerceAtLeast(0.0), clockErr()))
+
+    /** How far this device's shared clock may be off: none on the host, half the round trip on a guest. */
+    private fun clockErr(): Double = when {
+        isHost -> 0.0
+        clock.synced -> (clock.rttS / 2).coerceAtMost(MAX_CLOCK_ERR_S)
+        else -> MAX_CLOCK_ERR_S
+    }
 
     /** Starts or ends arranging the screens, for every device. */
     suspend fun setArranging(on: Boolean) = toHost(Msg.Arranging(on))
@@ -387,9 +394,13 @@ class SharedTank(
 
     /** Pairs a finger leaving one screen with one coming onto another, and lays the second beside the first. */
     private fun onSwipe(m: Msg.EdgeSwipe) {
-        swipes.removeAll { kotlin.math.abs(m.t - it.t) > 4 * config.swipePairS || (it.device == m.device && it.entering == m.entering) }
+        // Each half is stamped on its own device's estimate of the shared clock: on a slow link
+        // (a long round trip) the two can seem further apart than the finger was.
+        fun window(a: Msg.EdgeSwipe, b: Msg.EdgeSwipe) =
+            config.swipePairS + a.clockErrS.coerceIn(0.0, MAX_CLOCK_ERR_S) + b.clockErrS.coerceIn(0.0, MAX_CLOCK_ERR_S)
+        swipes.removeAll { kotlin.math.abs(m.t - it.t) > 4 * window(it, m) || (it.device == m.device && it.entering == m.entering) }
         val partner = swipes
-            .filter { it.entering != m.entering && it.device != m.device && kotlin.math.abs(it.t - m.t) <= config.swipePairS }
+            .filter { it.entering != m.entering && it.device != m.device && kotlin.math.abs(it.t - m.t) <= window(it, m) }
             .minByOrNull { kotlin.math.abs(it.t - m.t) }
         if (partner == null) {
             swipes += m
@@ -743,6 +754,8 @@ class SharedTank(
         const val HOST_SLOT = 0
         /** A bite's answer chases its creature across at most this many hand-overs (or ticks). */
         private const val MAX_FED_HOPS = 12
+        /** A device's clock is trusted to this, however slow its link: past it, a swipe is too uncertain to pair. */
+        private const val MAX_CLOCK_ERR_S = 1.0
 
         /**
          * Asks the host of the session [link] is in to let this device in:

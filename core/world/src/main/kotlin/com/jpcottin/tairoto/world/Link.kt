@@ -73,8 +73,9 @@ sealed interface Msg {
     /**
      * A finger left [device]'s screen through [edge] (or came onto it,
      * [entering]), [alongMm] along that edge from its start, at shared time
-     * [t]. The host pairs a leaving with an entering to lay two screens side
-     * by side.
+     * [t], give or take [clockErrS] (how far its estimate of the shared clock
+     * may be off: half its round trip to the host). The host pairs a leaving
+     * with an entering to lay two screens side by side.
      */
     @Serializable @SerialName("swipe")
     data class EdgeSwipe(
@@ -83,6 +84,7 @@ sealed interface Msg {
         val alongMm: Float,
         val entering: Boolean,
         @SerialName("ts") val t: Double,
+        @SerialName("u") val clockErrS: Double = 0.0,
     ) : Msg
 
     /** Someone started or ended arranging the screens. To the host, which tells everyone with the layout. */
