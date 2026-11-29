@@ -91,7 +91,32 @@ class SharedArrangeTest {
         assertTrue(host.events.any { it is ShareEvent.Stitched })
     }
 
-    @Test fun `swipes too far apart in time, or both leaving, are no swipe across`() = runTest {
+    @Test fun `on a slow link the halves of a swipe may seem further apart, and still pair`() = runTest {
+        val lagoon = lagoon(2)
+        // 400 ms each way: the guest's share of the clock may be off by as much.
+        lagoon.net!!.latencyMs = 400
+        lagoon.start()
+        advanceTimeBy(3_000)
+        val (host, a) = lagoon.devices
+        host.shared!!.edgeSwipe(Edge.RIGHT, 60f, entering = false)
+        // Stamped 0.7 s off: past the 0.5 s a fast link allows, within its own uncertainty.
+        a.shared!!.edgeSwipe(Edge.LEFT, 40f, entering = true, agoS = 0.7)
+        advanceTimeBy(1_500)
+        assertTrue(host.events.any { it is ShareEvent.Stitched })
+    }
+
+    @Test fun `on a fast link, halves stamped that far apart are two swipes`() = runTest {
+        val lagoon = lagoon(2)
+        lagoon.start()
+        advanceTimeBy(800)
+        val (host, a) = lagoon.devices
+        host.shared!!.edgeSwipe(Edge.RIGHT, 60f, entering = false)
+        a.shared!!.edgeSwipe(Edge.LEFT, 40f, entering = true, agoS = 0.7)
+        advanceTimeBy(500)
+        assertFalse(host.events.any { it is ShareEvent.Stitched })
+    }
+
+        @Test fun `swipes too far apart in time, or both leaving, are no swipe across`() = runTest {
         val lagoon = lagoon(2)
         lagoon.start()
         advanceTimeBy(800)
