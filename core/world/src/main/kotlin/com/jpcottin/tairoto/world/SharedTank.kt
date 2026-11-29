@@ -146,6 +146,8 @@ class SharedTank(
     private var scentsDirty = false
 
     private var lastAnsweredPing: Double? = null
+    /** The last [ShareEvent.Fenced] said this device is out of touch (a guest starts out so, until its first pong). */
+    private var fencedReported = false
     private var left = false
     private var gone = false
     private var ticks = 0L
@@ -189,6 +191,12 @@ class SharedTank(
         if (left || gone) return false
         val last = lastAnsweredPing ?: return false
         return now() - last < config.leaseS - 2 * config.tickS
+    }
+
+    /** When the lease ran out, in shared time (no later than [now]); [now] if there never was one. */
+    private fun lapsedAt(now: Double): Double {
+        val last = lastAnsweredPing ?: return now
+        return minOf(now, clock.sharedTime(last + config.leaseS - 2 * config.tickS))
     }
 
     /** Should the local simulation simulate this creature right now? */
@@ -265,9 +273,11 @@ class SharedTank(
             is Msg.Ping -> if (isHost) send(Msg.Pong(m.sent, now()), from)
             is Msg.Pong -> {
                 clock.onPong(m.sent, m.host, now())
-                val before = leaseValid()
                 lastAnsweredPing = maxOf(lastAnsweredPing ?: m.sent, m.sent)
-                if (!before && leaseValid()) onEvent(ShareEvent.Fenced(sharedNow(), false))
+                if (fencedReported && leaseValid()) {
+                    fencedReported = false
+                    onEvent(ShareEvent.Fenced(sharedNow(), false))
+                }
             }
             is Msg.States -> {
                 val age = (sharedNow() - m.t).toFloat().coerceAtLeast(0f)
@@ -323,7 +333,8 @@ class SharedTank(
             is Msg.Bye -> if (isHost && m.device != self) deviceLost(m.device, now())
             is Msg.Gone -> if (m.device == self) {
                 gone = true
-                onEvent(ShareEvent.Fenced(sharedNow(), true))
+                if (!fencedReported) onEvent(ShareEvent.Fenced(sharedNow(), true))
+                fencedReported = true
                 publishStatus()
             }
             else -> Unit
@@ -351,7 +362,14 @@ class SharedTank(
      * when a busy device got round to it).
      */
     suspend fun edgeSwipe(edge: Edge, alongMm: Float, entering: Boolean, agoS: Double = 0.0) =
-        toHost(Msg.EdgeSwipe(self, edge, alongMm, entering, sharedNow() - agoS.coerceAtLeast(0.0)))
+        toHost(Msg.EdgeSwipe(self, edge, alongMm, entering, sharedNow() - agoS.coerceAtLeast(0.0), clockErr()))
+
+    /** How far this device's shared clock may be off: none on the host, half the round trip on a guest. */
+    private fun clockErr(): Double = when {
+        isHost -> 0.0
+        clock.synced -> (clock.rttS / 2).coerceAtMost(MAX_CLOCK_ERR_S)
+        else -> MAX_CLOCK_ERR_S
+    }
 
     /** Starts or ends arranging the screens, for every device. */
     suspend fun setArranging(on: Boolean) = toHost(Msg.Arranging(on))
@@ -376,9 +394,13 @@ class SharedTank(
 
     /** Pairs a finger leaving one screen with one coming onto another, and lays the second beside the first. */
     private fun onSwipe(m: Msg.EdgeSwipe) {
-        swipes.removeAll { kotlin.math.abs(m.t - it.t) > 4 * config.swipePairS || (it.device == m.device && it.entering == m.entering) }
+        // Each half is stamped on its own device's estimate of the shared clock: on a slow link
+        // (a long round trip) the two can seem further apart than the finger was.
+        fun window(a: Msg.EdgeSwipe, b: Msg.EdgeSwipe) =
+            config.swipePairS + a.clockErrS.coerceIn(0.0, MAX_CLOCK_ERR_S) + b.clockErrS.coerceIn(0.0, MAX_CLOCK_ERR_S)
+        swipes.removeAll { kotlin.math.abs(m.t - it.t) > 4 * window(it, m) || (it.device == m.device && it.entering == m.entering) }
         val partner = swipes
-            .filter { it.entering != m.entering && it.device != m.device && kotlin.math.abs(it.t - m.t) <= config.swipePairS }
+            .filter { it.entering != m.entering && it.device != m.device && kotlin.math.abs(it.t - m.t) <= window(it, m) }
             .minByOrNull { kotlin.math.abs(it.t - m.t) }
         if (partner == null) {
             swipes += m
@@ -506,7 +528,6 @@ class SharedTank(
         val t = sharedNow()
         val local = now()
         if (isHost) housekeeping(local)
-        val wasValid = leaseValid()
 
         // Those decided on last tick stop now, and are offered once stopped.
         val releasing = LinkedHashMap(toRelease)
@@ -604,7 +625,12 @@ class SharedTank(
         if (leaseValid() && !left) decideHandoffs(out)
         sendStates(t, out)
         if (!isHost && !left && ticks % config.pingEveryTicks == 0L) send(Msg.Ping(local), hostOf())
-        if (wasValid && !leaseValid() && !isHost) onEvent(ShareEvent.Fenced(t, true))
+        if (!isHost && !left && !leaseValid() && !fencedReported) {
+            // Said once, however the lease ran out: between two ticks, if this device was too busy
+            // to tick, as much as during one. Stamped with when it ran out, not when it was noticed.
+            fencedReported = true
+            onEvent(ShareEvent.Fenced(lapsedAt(t), true))
+        }
         ticks++
         publishStatus()
         flush()
@@ -728,6 +754,8 @@ class SharedTank(
         const val HOST_SLOT = 0
         /** A bite's answer chases its creature across at most this many hand-overs (or ticks). */
         private const val MAX_FED_HOPS = 12
+        /** A device's clock is trusted to this, however slow its link: past it, a swipe is too uncertain to pair. */
+        private const val MAX_CLOCK_ERR_S = 1.0
 
         /**
          * Asks the host of the session [link] is in to let this device in:
