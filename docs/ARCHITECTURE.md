@@ -168,7 +168,7 @@ larger-than-life scale) and the `wear` module on a watch.
 
 | What | Where | How |
 |---|---|---|
-| The lagoon | `files/lagoon.json` | `SavedLagoon`: the scene with every creature where it was at the moment of saving, and a format version. Written to a temporary file and renamed over the old one, so it is never half saved. Reading is forgiving: an unknown species or decoration is dropped, not fatal |
+| The lagoon | `files/lagoon.json` | `SavedLagoon`: the scene with every creature where it was at the moment of saving, and a format version. Written to a temporary file, synced to the disk and renamed over the old one, one save at a time, so it is never half saved. Reading is forgiving: an unknown species or decoration is dropped, a damaged drawing costs only its fish, and sizes and places are brought back to sane numbers. A file that cannot be read at all (damaged, or from a newer version of the app) is kept aside as `lagoon.json.unreadable` rather than saved over |
 | Settings | DataStore (preferences) | quality, statistics overlay, sound on or off and its volume, time of day |
 | The watch's lagoon | `files/wrist-lagoon.json` | same format, saved when the watch app pauses; its time-of-day choice in SharedPreferences |
 | Network log (debug) | `files/net-log.jsonl` | one JSON line per hand-over, for the end-to-end checks |
