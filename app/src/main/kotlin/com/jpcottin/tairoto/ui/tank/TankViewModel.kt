@@ -1463,7 +1463,16 @@ class TankViewModel(
                 } else {
                     state.value.gpu
                 }
-                state.update { it.copy(stats = stats, vulkanUnsupported = stats.vulkan == VulkanState.UNSUPPORTED, gpu = gpu) }
+                // Shown only in the statistics panel: while it is closed, a new state (and the whole lagoon
+                // screen recomposed) only when what the screen does show changes, its sound or its Vulkan.
+                state.update { cur ->
+                    val shown = when {
+                        cur.showStats -> stats
+                        cur.stats.audio == stats.audio && cur.stats.vulkan == stats.vulkan -> cur.stats
+                        else -> cur.stats.copy(audio = stats.audio, vulkan = stats.vulkan)
+                    }
+                    cur.copy(stats = shown, vulkanUnsupported = stats.vulkan == VulkanState.UNSUPPORTED, gpu = gpu)
+                }
                 val now = signals.nowMs()
                 if (now - lastGovernorMs >= GOVERNOR_PERIOD_MS) {
                     lastGovernorMs = now
