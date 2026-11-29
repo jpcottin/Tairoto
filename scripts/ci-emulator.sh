@@ -56,6 +56,8 @@ fi
 # EMULATOR picks the emulator binary: the classic one ($sdk/emulator) by default, or the new
 # one, in preview for now (sdkmanager --channel=3 "emulators/latest"), with
 # EMULATOR=$sdk/emulators/latest/emulator.
+# Set but empty is a mistake upstream (an install that failed), not a request for the classic one.
+if [ "${EMULATOR+set}" = set ] && [ -z "$EMULATOR" ]; then echo "EMULATOR is set but empty" >&2; exit 1; fi
 emulator="${EMULATOR:-$sdk/emulator/emulator}"
 [ -x "$emulator" ] || { echo "no emulator at $emulator" >&2; exit 1; }
 version=$("$emulator" -version 2>/dev/null || true)
