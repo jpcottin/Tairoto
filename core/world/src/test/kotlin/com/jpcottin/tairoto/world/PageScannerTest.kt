@@ -123,4 +123,19 @@ class PageScannerTest {
         val edge = FishTemplate.coverage(0.4f, -FishTemplate.top(0.4f), 0.02f, 0.04f)
         assertTrue("an edge is partly covered: $edge", edge in 0.2f..0.8f)
     }
+
+    @Test fun `what is cut out is what is printed, every point of the outline on the edge of the inside`() {
+        val e = 0.004f
+        for (p in FishTemplate.outline(320)) {
+            if (p.x <= 0.001f || p.x >= 0.999f) continue
+            // Just off the line on either side across v: one in, one out (the line is the boundary).
+            val a = FishTemplate.inside(p.x, p.y - e)
+            val b = FishTemplate.inside(p.x, p.y + e)
+            val c = FishTemplate.inside(p.x - e, p.y)
+            val d = FishTemplate.inside(p.x + e, p.y)
+            assertTrue("outline point $p is not on the edge", a != b || c != d)
+        }
+        // In the fork, right next to the printed notch, the paper is outside.
+        assertTrue(!FishTemplate.inside(0.97f, -0.7f) && !FishTemplate.inside(0.97f, 0.7f))
+    }
 }
