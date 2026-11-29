@@ -29,6 +29,7 @@ trap 'kill $relay_pid 2>/dev/null || true' EXIT
 sleep 1
 
 adbs() { adb -s "$1" "${@:2}"; }
+source scripts/await-app.sh
 for s in "${serials[@]}"; do
     echo "Installing on $s"
     adbs "$s" install -r -t "$apk" > /dev/null
@@ -42,11 +43,16 @@ guest=${serials[1]}
 echo "Hosting on $host, arranging from the start"
 adbs "$host" shell am start -S -W -n "$pkg/.MainActivity" --ez tairoto.fresh true --ez tairoto.hints false --ef tairoto.sound 0 ${QUALITY:+--es tairoto.quality $QUALITY} ${FPS:+--ei tairoto.fps $FPS} ${POPULATION:+--es tairoto.population $POPULATION} ${DECOR:+--es tairoto.decor $DECOR} \
     --es tairoto.share host --es tairoto.relay "10.0.2.2:$port" --es tairoto.session "$session" --ez tairoto.arrange true > /dev/null
-sleep 4
+await_app "$host"
+sleep 2
 echo "Joining from $guest"
 adbs "$guest" shell am start -S -W -n "$pkg/.MainActivity" --ez tairoto.fresh true --ez tairoto.hints false --ef tairoto.sound 0 ${QUALITY:+--es tairoto.quality $QUALITY} ${FPS:+--ei tairoto.fps $FPS} ${POPULATION:+--es tairoto.population $POPULATION} ${DECOR:+--es tairoto.decor $DECOR} \
     --es tairoto.share join --es tairoto.relay "10.0.2.2:$port" --es tairoto.session "$session" > /dev/null
-sleep 8
+await_app "$guest"
+sleep 6
+# Just before the finger: neither screen may have a dialog over it.
+await_app "$host"
+await_app "$guest"
 
 size() { adbs "$1" shell wm size | awk -F'[ x]' '/Override|Physical/ {w=$(NF-1); h=$NF} END {print w, h}'; }
 read -r gw gh <<< "$(size "$guest")"
