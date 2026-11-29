@@ -127,6 +127,7 @@ void World::startle(Vec2 at, float strength) {
         }
         if (d > radius) continue;
         c.startleFrom = at;
+        c.shelterHeld = false;
         c.startleDelay = d / 420.0f;  // the fright spreads outwards as a wave
         c.startleTimer = 0.5f + 0.7f * c.sp.shyness;
         if (c.loco == Locomotion::Swim && !c.ghost) {
@@ -150,9 +151,12 @@ void World::stepFixed(float h) {
     stepClouds(h);
     stepDecor(h);
     buildScents(h);
+    // Sized for the schooling fish, whose neighbourhoods it serves: a shark's far larger reach just
+    // covers more cells, rather than making the whole tank one cell for everyone.
     float cell = 15.0f;
     for (auto& c : creatures_)
         if (c.loco == Locomotion::Swim) cell = std::max(cell, c.length * 5.0f);
+    cell = std::min(cell, kMaxGridCellMm);
     grid_.rebuild(creatures_, tank_, cell);
     grounded_.clear();
     for (int i = 0; i < (int)creatures_.size(); i++) {
@@ -166,6 +170,10 @@ void World::stepFixed(float h) {
         // Only animation reads it (noise, sines): wrapped, so a float keeps its precision for ever.
         c.age += h;
         if (c.age > kAgeWrapS) c.age -= kAgeWrapS;
+        // A ghost runs the same steps as its owner's copy, then is put back to its owner's word: a
+        // moment that fires a sound or a cloud (a ray bursting from the sand, a breath) would fire
+        // again at every step. Those belong to the owner's screen, which shows them.
+        effectsMuted_ = c.ghost;
         switch (c.loco) {
             case Locomotion::Paddle: stepTurtle(c, h); break;
             case Locomotion::Glide: stepRay(c, h); break;
@@ -173,6 +181,7 @@ void World::stepFixed(float h) {
             case Locomotion::Walk: stepCrab(c, h); break;
             default: stepFish(c, h); break;
         }
+        effectsMuted_ = false;
         correctGhost(c, h);
     }
     settleFood();
@@ -299,7 +308,10 @@ void World::stepFish(Creature& c, float h) {
                 c.depthTarget = tank_.depth - shelter->height * 0.55f;
                 c.depthTimer = std::max(c.depthTimer, 1.5f);
                 // Down among the branches it stays a few seconds, until the fright has passed.
-                if (inside < 0.8f && c.stateTimer <= 0) {
+                // Once per fright: the hold and the fright run out together, and re-arming it then
+                // would keep the fish frightened for ever.
+                if (inside < 0.8f && !c.shelterHeld) {
+                    c.shelterHeld = true;
                     c.stateTimer = rng_.range(2.5f, 4.5f);
                     c.startleTimer = std::max(c.startleTimer, c.stateTimer);
                 }

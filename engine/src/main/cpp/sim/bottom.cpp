@@ -144,6 +144,7 @@ void World::initBottomDweller(Creature& c) {
 }
 
 void World::sound(Sound kind, Vec3 at, float strength) {
+    if (effectsMuted_) return;
     // A frame that hears more than this is a din: the synthesizer could not play it all anyway.
     if (sounds_.size() >= 256) return;
     sounds_.push_back({kind, at, clamp(strength, 0.0f, 1.0f)});
@@ -156,6 +157,7 @@ std::vector<SoundEvent> World::takeSounds() {
 }
 
 bool World::puff(CloudKind kind, Vec3 at, Vec2 vel, float radius, float density, float life) {
+    if (effectsMuted_) return false;
     if ((int)clouds_.size() >= CloudConstants::kMax) return false;
     Cloud k;
     k.kind = kind;
@@ -180,6 +182,7 @@ int World::inkClouds() const {
 }
 
 void World::sandBurst(Vec2 at, float radius, int count, float strength) {
+    if (effectsMuted_) return;
     const float D = tank_.depth;
     sound(Sound::Sand, Vec3(at.x, at.y, D), clamp(strength * (float)count / 12.0f, 0.3f, 1.0f));
     for (int i = 0; i < count; i++) {
@@ -726,6 +729,7 @@ void World::stepOctopus(Creature& c, float h) {
                             c.grabArm = k;
                         }
                     }
+                    if (c.grabArm < 0) c.grabArm = 0;  // every score NaN (a broken pose): any arm, not arm[-1]
                 }
                 grabAt = foodAt.xy();
                 Vec2 tip = c.arm[c.grabArm][kAJ - 1];
