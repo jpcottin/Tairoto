@@ -118,7 +118,12 @@ jobs:
         run: echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Install the new emulator (preview)
         # The new Android Emulator, still in preview (emulators/latest), beside the classic one (scripts/ci-emulator.sh takes EMULATOR).
-        run: echo "EMULATOR=$(scripts/install-new-emulator.sh)" >> "$GITHUB_ENV"
+        run: |
+          # Unlike the classic one, it links PulseAudio, ALSA and X11 client libraries, even headless.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libpulse0 libasound2t64 libx11-6 libx11-xcb1 > /dev/null
+          emulator=$(scripts/install-new-emulator.sh)
+          echo "EMULATOR=$emulator" >> "$GITHUB_ENV"
       - name: Build the app and its tests
         run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Start a headless Google APIs 37.0 phone drawing with lavapipe
@@ -164,7 +169,12 @@ jobs:
         run: echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Install the new emulator (preview)
         # The new Android Emulator, still in preview (emulators/latest), beside the classic one (scripts/ci-emulator.sh takes EMULATOR).
-        run: echo "EMULATOR=$(scripts/install-new-emulator.sh)" >> "$GITHUB_ENV"
+        run: |
+          # Unlike the classic one, it links PulseAudio, ALSA and X11 client libraries, even headless.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libpulse0 libasound2t64 libx11-6 libx11-xcb1 > /dev/null
+          emulator=$(scripts/install-new-emulator.sh)
+          echo "EMULATOR=$emulator" >> "$GITHUB_ENV"
       - name: Build the app and the relay
         run: ./gradlew :app:assembleDebug :relay:installDist
       - name: Start two headless emulators drawing with lavapipe
