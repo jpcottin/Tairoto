@@ -187,7 +187,9 @@ and a keyboard or a game controller works the same on any device:
 | + / −, channel up / down | zoom |
 | Up from the top edge | the buttons; Down from them comes back to the water |
 
-The buttons show a bright ring when they have the focus.
+The buttons show a bright ring when they have the focus. A TV remote has no
+keys to zoom with, so on a TV the bar starts with zoom out and zoom in buttons:
+Up to reach them, OK to zoom about the cursor (or the middle of the screen).
 
 ## On a watch
 
@@ -200,6 +202,10 @@ same creatures: a small lagoon of its own (a school of ʻatoti, a few manini, a
 hermit crab round a coral head), drawn at the low quality tier. Tap the glass,
 drag a finger to sprinkle flakes, hold for a pellet, and turn the crown to
 zoom. It rests when the screen goes off, and keeps where everyone was.
+
+The gear at the bottom of the screen opens the watch's settings: day and night
+by the watch's local time, or always day, or always night. The choice is kept
+on the watch.
 
 ## Build and test
 

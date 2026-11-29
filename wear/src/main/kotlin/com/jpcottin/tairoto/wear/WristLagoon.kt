@@ -5,7 +5,6 @@ import com.jpcottin.tairoto.engine.SceneSync
 import com.jpcottin.tairoto.engine.TankEngine
 import com.jpcottin.tairoto.world.Camera
 import com.jpcottin.tairoto.world.CreaturePlace
-import com.jpcottin.tairoto.world.DayCycle
 import com.jpcottin.tairoto.world.DecorCatalog
 import com.jpcottin.tairoto.world.EntityIdAllocator
 import com.jpcottin.tairoto.world.Population
@@ -14,6 +13,7 @@ import com.jpcottin.tairoto.world.ScreenMm
 import com.jpcottin.tairoto.world.SpeciesCatalog
 import com.jpcottin.tairoto.world.TankScene
 import com.jpcottin.tairoto.world.TankSize
+import com.jpcottin.tairoto.world.TimeOfDay
 import com.jpcottin.tairoto.world.Vec2
 import com.jpcottin.tairoto.world.Viewport
 import com.jpcottin.tairoto.world.withPlaces
@@ -32,7 +32,11 @@ class WristLagoon(
     private val random: Random = Random.Default,
     /** The hour where the watch is: its lagoon has the light of the time of day. */
     private val localHours: () -> Float = { java.time.LocalTime.now().let { it.hour + it.minute / 60f } },
+    /** Day and night: the watch's local time, or always one of them (its settings). */
+    timeOfDay: TimeOfDay = TimeOfDay.LOCAL,
 ) {
+    var timeOfDay: TimeOfDay = timeOfDay
+        private set
     private val sync = SceneSync(engine)
     var scene: TankScene? = saved
         private set
@@ -50,7 +54,7 @@ class WristLagoon(
         viewport = vp
         val sc = scene ?: starter(TankSize.forScreen(screen, areaFactor = AREA_FACTOR), random).also { scene = it }
         engine.setQuality(QualityTier.LOW)
-        engine.setDaylight(DayCycle.at(localHours()))
+        engine.setDaylight(timeOfDay.daylight(localHours()))
         sync.apply(sc)
         // Life size, a fish would fill a watch: it starts zoomed out, and the crown brings them close.
         camera = (camera ?: Camera.initial(vp, sc.size).zoomedAbout(vp.center, START_ZOOM, vp, sc.size)).clamped(vp, sc.size)
@@ -107,8 +111,14 @@ class WristLagoon(
     }
 
     fun resume() {
-        engine.setDaylight(DayCycle.at(localHours()))
+        engine.setDaylight(timeOfDay.daylight(localHours()))
         engine.setPaused(false)
+    }
+
+    /** From the settings: day and night by the clock, or always day, or always night. */
+    fun setTimeOfDay(choice: TimeOfDay) {
+        timeOfDay = choice
+        engine.setDaylight(choice.daylight(localHours()))
     }
 
     private fun toWater(px: Vec2): Vec2? {
