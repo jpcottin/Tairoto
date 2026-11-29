@@ -154,7 +154,7 @@ millimetre and angles to a thousandth of a radian before they go out.
 | | `fed` | food's owner → eater's owner | it got this much |
 | | `scents` | owner → others | where my food is, as a smell |
 | Glass | `tap` | → neighbours | someone tapped my glass here |
-| Table | `arrange`, `swipe`, `arranging` | → host | move a screen; a finger left or came onto an edge; start or end arranging |
+| Table | `arrange`, `swipe`, `arranging` | → host | move a screen; a finger left or came onto an edge (when, and how sure of the clock); start or end arranging |
 
 A creature's state, `NetCreature`, is enough to draw it and to carry on
 simulating it: position and depth, heading, speed, vertical speed, behaviour
@@ -419,8 +419,11 @@ visibly crosses the edge.
 **Arranging by hand.** While arranging, every screen shows its name. A
 finger swiped off one screen and onto another sends two `swipe` messages,
 each stamped with the shared time of the touch (not of when a busy device got
-round to sending it). The host pairs a leaving with an entering on two
-different screens within 0.5 s, then moves and turns the second screen so
+round to sending it) and with how far that device's estimate of the shared
+clock may be off (half its round trip to the host, at most 1 s). The host
+pairs a leaving with an entering on two different screens within 0.5 s plus
+both uncertainties, so a slow link does not split one swipe in two. Then it
+moves and turns the second screen so
 the two lie edge to edge, both frames between them, the finger's path running
 straight across. Screens can also be dragged on the share sheet's map, where
 they snap against their neighbours.
@@ -449,7 +452,7 @@ sends the creatures and decorations it brought home with it.
 | No new offer for the same creature for | 2 s | `offerBackoffS` |
 | Lease | 2 s | `leaseS` |
 | Host takes over a silent device after | 2.5 s | `lostS` |
-| A finger leaving and entering is one swipe within | 0.5 s | `swipePairS` |
+| A finger leaving and entering is one swipe within | 0.5 s, plus each device's clock uncertainty (≤ 1 s) | `swipePairS` |
 | Ghost pull time constant | 80 ms | `net.cpp` |
 | News aged at most | 0.6 s | `net.cpp` |
 
