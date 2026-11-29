@@ -113,7 +113,7 @@ jobs:
       - name: Put adb on the PATH
         run: echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Install the preview emulator
-        # The Android Emulator's preview channel, beside the stable one (scripts/ci-emulator.sh takes EMULATOR).
+        # The new Android Emulator, still in preview (emulators/latest), beside the classic one (scripts/ci-emulator.sh takes EMULATOR).
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 --install "emulators/latest" > /dev/null
           echo "EMULATOR=$ANDROID_HOME/emulators/latest/emulator" >> "$GITHUB_ENV"
@@ -161,7 +161,7 @@ jobs:
       - name: Put adb on the PATH
         run: echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Install the preview emulator
-        # The Android Emulator's preview channel, beside the stable one (scripts/ci-emulator.sh takes EMULATOR).
+        # The new Android Emulator, still in preview (emulators/latest), beside the classic one (scripts/ci-emulator.sh takes EMULATOR).
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 --install "emulators/latest" > /dev/null
           echo "EMULATOR=$ANDROID_HOME/emulators/latest/emulator" >> "$GITHUB_ENV"

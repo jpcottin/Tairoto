@@ -191,9 +191,10 @@ Every push runs five jobs on GitHub Actions (`.github/workflows/ci.yml`):
   run draws the same pixels (`scripts/ci-emulator.sh` makes the same emulator
   locally, on its own port).
 - **ui-tests-google-apis**: the same tests on a Google APIs 37.0 phone, run by
-  the Android Emulator's preview channel (`EMULATOR=` in `ci-emulator.sh`).
+  the new Android Emulator, still in preview (`emulators/latest`, chosen with
+  `EMULATOR=` in `ci-emulator.sh`; the other jobs use the classic one).
 - **two-emulators** (reported, not required): one lagoon on two AOSP 37.0
-  emulators run by the preview emulator: a finger swiped across both lays
+  emulators run by the new emulator: a finger swiped across both lays
   them side by side (`scripts/arrange-e2e.sh`), and fish change hands through
   the relay, never simulated twice, no food lost (`scripts/share-e2e.sh`).
   Two emulators drawing in software on the runner's four shared CPUs are
