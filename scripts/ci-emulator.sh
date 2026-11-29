@@ -65,10 +65,13 @@ echo "$version" | grep -m1 -i "emulator version" || true
 adb start-server > /dev/null 2>&1 || true
 "$emulator" -avd "$AVD" -port "$PORT" -gpu lavapipe -no-window -no-snapshot \
     -no-audio -no-boot-anim -camera-back none -camera-front none > "${LOG:-/tmp/$AVD.log}" 2>&1 &
+emu=$!
 log="${LOG:-/tmp/$AVD.log}"
 booted() { [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
-for _ in $(seq 300); do booted && break; sleep 2; done
+# Until it boots, or the emulator has gone (no KVM, a bad image): no point waiting ten minutes then.
+for _ in $(seq 300); do booted && break; kill -0 "$emu" 2>/dev/null || break; sleep 2; done
 if ! booted; then
+    kill "$emu" 2>/dev/null || true
     echo "$SERIAL did not boot in 10 minutes. adb sees:" >&2
     adb devices -l >&2
     echo "The emulator said:" >&2

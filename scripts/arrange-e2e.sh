@@ -27,6 +27,9 @@ relay/build/install/relay/bin/relay --port "$port" > "$out/relay.log" 2>&1 &
 relay_pid=$!
 trap 'kill $relay_pid 2>/dev/null || true' EXIT
 sleep 1
+# A relay that could not start (the port taken, by one left from an earlier run) would leave the
+# apps talking to that one, or to none: stop here, saying why.
+kill -0 "$relay_pid" 2>/dev/null || { echo "the relay did not start:" >&2; cat "$out/relay.log" >&2; exit 1; }
 
 adbs() { adb -s "$1" "${@:2}"; }
 source scripts/await-app.sh
