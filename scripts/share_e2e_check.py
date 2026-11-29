@@ -124,6 +124,22 @@ def main(out_dir, serials):
         """True if [who] was out of touch with the host at some moment between a and b."""
         return any(f0 < b and f1 > a for f0, f1 in fenced[who])
 
+    # Devices that left (or were let go) during the run take their own creatures home with them:
+    # those are gone from the lagoon, not lost. A device's slot is new each time it joins.
+    departed, mine = set(), {}
+    for s, ev in logs.items():
+        current = None
+        for e in ev:
+            if e["ev"] == "share":
+                current = e["self"]
+            elif e["ev"] == "scene" and "mine" in e:
+                mine[e["self"]] = set(e["mine"])
+            elif e["ev"] == "left" and current is not None:
+                departed.add(current)
+            elif e["ev"] == "lost":
+                departed.add(e["device"])
+    went_home = set().union(*(mine.get(d, set()) for d in departed if d != 0)) if departed else set()
+
     overlaps, gaps, lost, pauses = [], [], [], []
     for cid in sorted(ids):
         ivs = sorted(intervals.get(cid, []))
@@ -147,6 +163,8 @@ def main(out_dir, serials):
                     gaps.append((cid, a, b))
         last = ivs[-1] if ivs else None
         # At the end each is simulated somewhere, unless it was changing hands right then.
+        if cid in went_home:
+            continue
         if last is None or (last[1] != float("inf") and log_end - last[1] > MAX_GAP_S):
             lost.append((cid, last))
     took = sum(1 for ev in logs.values() for e in ev if e["ev"] == "took")
@@ -191,8 +209,17 @@ def main(out_dir, serials):
 
         check(all(drawn(f) == meant(f) for f in last_floor.values()),
               "every engine draws the decorations its lagoon holds")
-        check(all(meant(f) == meant(last_floor[host]) for f in last_floor.values()),
-              f"every screen shows the host's floor ({len(last_floor[host]['scene'])} decorations)")
+        # A device that left by the end (and had not joined again) shows its own floor at home.
+        def in_lagoon(s):
+            last = [e for e in logs[s] if e["ev"] in ("share", "left")]
+            # Joined last, and not let go by the host under that slot since.
+            return bool(last) and last[-1]["ev"] == "share" and last[-1]["self"] not in departed
+        sharing = {s: f for s, f in last_floor.items() if in_lagoon(s)}
+        away = sorted(set(last_floor) - set(sharing))
+        if away:
+            print(f"        not in the lagoon at the end (left, maybe rejoining): {', '.join(away)}")
+        check(all(meant(f) == meant(last_floor[host]) for f in sharing.values()),
+              f"every screen in the lagoon shows the host's floor ({len(last_floor[host]['scene'])} decorations)")
 
     # ---- the frenzy drew fish onto the middle screen
     mid = serials[len(serials) // 2]
