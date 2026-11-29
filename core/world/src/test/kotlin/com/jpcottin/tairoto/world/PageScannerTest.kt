@@ -123,4 +123,35 @@ class PageScannerTest {
         val edge = FishTemplate.coverage(0.4f, -FishTemplate.top(0.4f), 0.02f, 0.04f)
         assertTrue("an edge is partly covered: $edge", edge in 0.2f..0.8f)
     }
+
+    @Test fun `what is cut out is what is printed, every point of the outline on the edge of the inside`() {
+        val e = 0.004f
+        for (p in FishTemplate.outline(320)) {
+            if (p.x <= 0.001f || p.x >= 0.999f) continue
+            // Just off the line on either side across v: one in, one out (the line is the boundary).
+            val a = FishTemplate.inside(p.x, p.y - e)
+            val b = FishTemplate.inside(p.x, p.y + e)
+            val c = FishTemplate.inside(p.x - e, p.y)
+            val d = FishTemplate.inside(p.x + e, p.y)
+            assertTrue("outline point $p is not on the edge", a != b || c != d)
+        }
+        // In the fork, right next to the printed notch, the paper is outside.
+        assertTrue(!FishTemplate.inside(0.97f, -0.7f) && !FishTemplate.inside(0.97f, 0.7f))
+    }
+
+    @Test fun `with its hollow square unseen, a page turned 40 degrees is still read along its long side`() {
+        // The page's corners turned 40 degrees on the photo (top left, top right, bottom right, bottom left).
+        val c = Vec2(700f, 700f)
+        val a = Math.toRadians(-40.0)
+        val half = listOf(Vec2(-560f, -400f), Vec2(560f, -400f), Vec2(560f, 400f), Vec2(-560f, 400f))
+        val where = half.map { Vec2((it.x * kotlin.math.cos(a) - it.y * kotlin.math.sin(a)).toFloat(), (it.x * kotlin.math.sin(a) + it.y * kotlin.math.cos(a)).toFloat()) + c }
+        val r = PageScanner.scan(PagePhotos.photo(1400, 1400, where, filledHole = true))
+        r as ScanResult.Found
+        // Without the hollow square the page and the page upside down look alike: either is right,
+        // a quarter turn (the long side taken for the short) is not.
+        val toPhoto = Homography.fromPoints(pageCorners, where)!!
+        val want = TemplatePage.markers.map { toPhoto.map(it) }
+        fun matches(shift: Int) = (0 until 4).all { (r.corners[it] - want[(it + shift) % 4]).length < 8f }
+        assertTrue("corners ${r.corners} against $want", matches(0) || matches(2))
+    }
 }

@@ -28,6 +28,13 @@ fun TankScene.withPlaces(places: Map<EntityId, CreaturePlace>): TankScene = copy
 data class SavedLagoon(val version: Int = VERSION, val scene: TankScene) {
     companion object {
         const val VERSION = 1
+        /** A lagoon's sides: a screen's own at least, several tables of screens at most. */
+        private const val MIN_SIDE_MM = 80f
+        private const val MAX_SIDE_MM = 4000f
+        private const val MIN_DEPTH_MM = 20f
+        private const val MAX_DEPTH_MM = 300f
+        /** Drawings unpacked at most while reading one lagoon (each is inflated and hashed). */
+        private const val MAX_SKIN_CHECKS = 4 * TankScene.MAX_SKINS
 
         private val json = Json {
             ignoreUnknownKeys = true
@@ -45,15 +52,34 @@ data class SavedLagoon(val version: Int = VERSION, val scene: TankScene) {
             }
             if (saved.version > VERSION || saved.version < 1) return null
             val s = saved.scene
-            // A drawing that does not match its id (damaged) is dropped, and the fish that wore it.
-            val skins = s.skins.distinctBy { it.id }.filter { it.isIntact }.take(TankScene.MAX_SKINS)
+            // The numbers too come from a file, or another device: a tank of a sane size, and
+            // everything in it inside it and of its kind's size.
+            val size = TankSize(
+                s.size.widthMm.coerceIn(MIN_SIDE_MM, MAX_SIDE_MM),
+                s.size.heightMm.coerceIn(MIN_SIDE_MM, MAX_SIDE_MM),
+                s.size.depthMm.coerceIn(MIN_DEPTH_MM, MAX_DEPTH_MM),
+            )
+            fun inside(p: Vec2) = Vec2(p.x.coerceIn(0f, size.widthMm), p.y.coerceIn(0f, size.heightMm))
+            val known = s.creatures.filter { SpeciesCatalog[it.speciesId] != null }.distinctBy { it.id }.take(TankScene.MAX_CREATURES)
+            // A drawing that does not match its id (damaged) is dropped, and the fish that wore it. Only the
+            // drawings worn are looked at, the first intact copy of each, and only so many: each is unpacked.
+            val worn = known.mapNotNullTo(HashSet()) { it.skin }
+            var checks = MAX_SKIN_CHECKS
+            val skins = s.skins.filter { it.id in worn }.groupBy { it.id }.values
+                .mapNotNull { copies -> copies.firstOrNull { checks-- > 0 && it.isIntact } }
+                .take(TankScene.MAX_SKINS)
             val skinIds = skins.mapTo(HashSet()) { it.id }
-            val creatures = s.creatures.filter { SpeciesCatalog[it.speciesId] != null }
-                .filter { it.skin == null || it.skin in skinIds }
-                .distinctBy { it.id }
-                .take(TankScene.MAX_CREATURES)
+            val creatures = known.filter { it.skin == null || it.skin in skinIds }.map { c ->
+                val range = SpeciesCatalog.require(c.speciesId).lengthMm
+                c.copy(
+                    lengthMm = c.lengthMm.coerceIn(range.start, range.endInclusive),
+                    spawnAt = inside(c.spawnAt),
+                    spawnDepthMm = c.spawnDepthMm.coerceIn(0f, size.depthMm),
+                )
+            }
             val decor = s.decor.filter { DecorCatalog[it.kindId] != null }.distinctBy { it.id }.take(TankScene.MAX_DECOR)
-            return s.copy(creatures = creatures, decor = decor, skins = skins).withoutUnusedSkins()
+                .map { it.copy(at = inside(it.at)) }
+            return s.copy(size = size, creatures = creatures, decor = decor, skins = skins).withoutUnusedSkins()
         }
     }
 }

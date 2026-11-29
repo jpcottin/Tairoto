@@ -41,4 +41,9 @@ class TimeOfDayTest {
         assertEquals(TimeOfDay.NIGHT, TimeOfDay.parse("Night"))
         assertEquals(null, TimeOfDay.parse("dusk"))
     }
+
+    @Test fun `a clock that makes no sense shows the day instead of failing`() {
+        assertEquals(Daylight.NOON, DayCycle.at(Float.NaN))
+        assertEquals(Daylight.NOON, DayCycle.at(Float.POSITIVE_INFINITY))
+    }
 }
