@@ -29,9 +29,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RelayServer(
     port: Int? = 0,
     bindTo: InetAddress? = null,
-    private val log: (String) -> Unit = {},
     /** How long a connection may take to say who it is. */
     private val joinTimeoutMs: Long = JOIN_TIMEOUT_MS,
+    private val log: (String) -> Unit = {},
 ) : AutoCloseable {
     private val server: ServerSocket? = port?.let { p ->
         ServerSocket().apply {
