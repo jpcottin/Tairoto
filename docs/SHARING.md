@@ -103,6 +103,11 @@ Every connection to a relay carries **frames**:
 the relay itself. The relay **stamps `from` itself**, so a device cannot speak
 for another. Frames longer than 8 MB mean a broken stream and end it.
 
+Until a connection has joined it is a stranger: its first frame may be no
+larger than 16 KB, and it is let go if it has not joined within 10 s. A relay
+takes at most 64 connections at once, and a lagoon at most 255 guests over its
+life (food ids carry the slot in eight bits).
+
 The first device into a session is its host and gets **slot 0**; the others
 get 1, 2, 3… in the order they come, never reused within a session. When the
 host goes, the session ends and everyone is let go: the referee cannot be
@@ -139,7 +144,7 @@ millimetre and angles to a thousandth of a radian before they go out.
 | | `layout` | host → all | where every screen lies now |
 | | `bye` | guest → host | I am leaving; I have stopped simulating |
 | | `gone` | host → guest | I gave up on you; your creatures were taken over |
-| Time | `ping` | guest → host | my time; also renews my lease |
+| Time | `ping` | guest → host | my time; also renews my lease; and whether my lease has run out |
 | | `pong` | host → guest | your time back, and mine |
 | Motion | `states` | owner → near screens | the creatures I simulate, at shared time `ts` |
 | Ownership | `handoff` | owner → host and receiver | I stopped simulating this at epoch e+1; here is its last state |
@@ -244,6 +249,11 @@ The rules the registry enforces:
 - only the device it was offered to may claim it, at that epoch;
 - until the claim, the old owner stays the owner. So a creature is **never
   owned twice, and never owned by nobody**;
+- a device claims only a creature its own lagoon holds. Two devices adding a
+  fish at the same moment when the lagoon has room for one more each keep
+  their own, and the other's is refused there: such a fish is never handed to
+  a device that does not have it, and an offer of one the host never took in
+  is answered "keep it";
 - an offer nobody claims is cancelled after half a second, and that creature
   is not offered again for two seconds, so a fish nosing along an edge does
   not bounce between offers.
@@ -354,6 +364,16 @@ simulates the guest's creatures, and none when two do. A guest the host gave
 up on is told `gone` and must start over with `hello`; anything else it says
 is ignored.
 
+A split can go one way only: the host still hears the guest, the guest hears
+nothing back. Its lease runs out all the same, and its pings then say so
+(`ping` with `f`, fenced): the host stops counting what it hears from that
+guest, so after 2.5 s it takes the creatures over as if the guest were silent.
+
+Only the host's word is believed for what only the referee says: `owner`,
+`pong`, `layout` and `gone` from any other device are ignored (the relay stamps
+who each message is from), and a `bye` counts only for the device that sends
+it.
+
 ## Food, bites and scent
 
 Food changes hands like creatures but **straight from owner to receiver**,
@@ -376,6 +396,12 @@ sequenceDiagram
     A->>B: fed {creature, got mg}
     Note over B: credit the fish (or pass it on<br/>to its new owner, hops + 1)
 ```
+
+Food is never handed to a device that left between the decision and the
+hand-over: it stays where it is. A guest that leaves hands its food to the host
+before it says goodbye, so the food stays in the lagoon (a device that is lost,
+rather than leaving, takes its food with it). Owners of food not heard of for
+10 s, eaten or gone, are forgotten.
 
 Every device keeps a **ledger**: dropped + received = eaten + decomposed +
 sent + still in the water. Summed over the devices, no milligram is lost or

@@ -91,9 +91,14 @@ sealed interface Msg {
     @Serializable @SerialName("arranging")
     data class Arranging(val on: Boolean) : Msg
 
-    /** A device asks the host the time; the answer also renews its lease on what it simulates. */
+    /**
+     * A device asks the host the time; the answer also renews its lease on
+     * what it simulates. [fenced]: its lease has run out (it hears nothing from
+     * the host), so it simulates nothing, and the host should not count it as
+     * there until it hears from the host again.
+     */
     @Serializable @SerialName("ping")
-    data class Ping(val sent: Double) : Msg
+    data class Ping(val sent: Double, @SerialName("f") val fenced: Boolean = false) : Msg
 
     @Serializable @SerialName("pong")
     data class Pong(val sent: Double, val host: Double) : Msg
@@ -135,7 +140,6 @@ sealed interface Msg {
     data class Gone(val device: DeviceId) : Msg
 }
 
-/** Who owns a creature, for a device joining a session. */
 /**
  * What a device brings of its own lagoon when it joins another: its creatures
  * and decorations, every place given from the middle of its screen as the
@@ -152,6 +156,7 @@ data class Visitors(
     val isEmpty: Boolean get() = creatures.isEmpty() && decor.isEmpty()
 }
 
+/** Who owns a creature, for a device joining a session. */
 @Serializable
 data class OwnerEntry(val id: EntityId, val owner: DeviceId, val epoch: Int)
 

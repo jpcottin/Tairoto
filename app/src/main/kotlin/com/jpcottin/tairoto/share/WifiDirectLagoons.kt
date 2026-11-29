@@ -92,6 +92,8 @@ class WifiDirectLagoons(context: Context) {
         val m = manager ?: return
         val ch = channel() ?: return
         this.onChange = onChange
+        // Already looking: a second request would stay registered, as only the last is removed.
+        if (request != null) return
         m.setDnsSdResponseListeners(
             ch,
             { _, _, _ -> },
@@ -151,6 +153,14 @@ class WifiDirectLagoons(context: Context) {
                 info.groupOwnerAddress.hostAddress!!
             }
             return RelayAddress(owner, record.port) to leave
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Stopped while joining (not a timeout: withTimeout's is turned into a message below).
+            if (e !is kotlinx.coroutines.TimeoutCancellationException) {
+                leave.close()
+                throw e
+            }
+            leave.close()
+            throw java.io.IOException("the group did not form in time")
         } catch (e: Exception) {
             leave.close()
             throw java.io.IOException("the group did not form: ${e.message}")

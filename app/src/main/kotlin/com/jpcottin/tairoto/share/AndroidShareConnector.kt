@@ -18,6 +18,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 
@@ -47,58 +52,105 @@ class AndroidShareConnector(context: Context) : ShareConnector {
 
     private var discovery: NsdManager.DiscoveryListener? = null
     private var multicast: WifiManager.MulticastLock? = null
-    private val resolver = Executors.newSingleThreadExecutor()
+    // A daemon: the connector lives as long as the app, and this thread must never keep it from ending.
+    private val resolver = Executors.newSingleThreadExecutor { r -> Thread(r, "nsd-resolve").apply { isDaemon = true } }
 
-    override suspend fun host(name: String, route: ShareRoute): ShareConnection = when (route) {
-        is ShareRoute.Relay -> relayConnection(
-            RelayLink.connect(route.address.host, route.address.port, route.session, name, asHost = true),
-        )
-        ShareRoute.Nearby -> withContext(Dispatchers.IO) {
-            val server = RelayServer(0) { Log.i(TAG, "relay: $it") }
-            try {
-                val link = RelayLink.connect("127.0.0.1", server.port, ShareRoute.DEFAULT_SESSION, name, asHost = true)
-                val registration = advertise(name, server.port)
-                val overBluetooth = bluetooth.host(server, name)
-                val overWifiDirect = runCatching { wifiDirect.host(server, name) }.getOrNull()
+    override suspend fun host(name: String, route: ShareRoute): ShareConnection = building {
+        when (route) {
+            is ShareRoute.Relay -> relayConnection(
+                step { RelayLink.connect(route.address.host, route.address.port, route.session, name, asHost = true) },
+            )
+            ShareRoute.Nearby -> {
+                val server = step { withContext(Dispatchers.IO) { RelayServer(0) { Log.i(TAG, "relay: $it") } } }
+                val link = step { RelayLink.connect("127.0.0.1", server.port, ShareRoute.DEFAULT_SESSION, name, asHost = true) }
+                val registration = advertise(name, server.port)?.also { r -> keep { runCatching { nsd?.unregisterService(r) } } }
+                val overBluetooth = step { withContext(Dispatchers.IO) { bluetooth.host(server, name) ?: AutoCloseable {} } }
+                // Wi-Fi Direct is a bonus: without it the lagoon is still shared the other ways.
+                val overWifiDirect = try {
+                    step { wifiDirect.host(server, name) ?: AutoCloseable {} }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
                 relayConnection(link) {
                     registration?.let { runCatching { nsd?.unregisterService(it) } }
-                    runCatching { overBluetooth?.close() }
+                    runCatching { overBluetooth.close() }
                     runCatching { overWifiDirect?.close() }
                     server.close()
                 }
-            } catch (e: Exception) {
-                server.close()
-                throw e
             }
         }
     }
 
-    override suspend fun join(name: String, target: JoinTarget): ShareConnection = when (target) {
-        is JoinTarget.Relay -> relayConnection(
-            RelayLink.connect(target.address.host, target.address.port, target.session, name, asHost = false),
-        )
-        is JoinTarget.Nearby -> when (target.lagoon.via) {
-            NearbyLagoon.Via.WIFI -> relayConnection(
-                RelayLink.connect(target.lagoon.host, target.lagoon.port, ShareRoute.DEFAULT_SESSION, name, asHost = false),
+    override suspend fun join(name: String, target: JoinTarget): ShareConnection = building {
+        when (target) {
+            is JoinTarget.Relay -> relayConnection(
+                step { RelayLink.connect(target.address.host, target.address.port, target.session, name, asHost = false) },
             )
-            NearbyLagoon.Via.WIFI_DIRECT -> {
-                val (address, group) = wifiDirect.join(target.lagoon)
-                try {
+            is JoinTarget.Nearby -> when (target.lagoon.via) {
+                NearbyLagoon.Via.WIFI -> relayConnection(
+                    step { RelayLink.connect(target.lagoon.host, target.lagoon.port, ShareRoute.DEFAULT_SESSION, name, asHost = false) },
+                )
+                NearbyLagoon.Via.WIFI_DIRECT -> {
+                    // Joining the group may take many seconds, and leaves it again itself when cancelled.
+                    val (address, group) = wifiDirect.join(target.lagoon)
+                    keep(group)
                     relayConnection(
-                        RelayLink.connect(address.host, address.port, ShareRoute.DEFAULT_SESSION, name, asHost = false),
+                        step { RelayLink.connect(address.host, address.port, ShareRoute.DEFAULT_SESSION, name, asHost = false) },
                         onClose = { runCatching { group.close() } },
                     )
-                } catch (e: Exception) {
-                    runCatching { group.close() }
-                    throw e
+                }
+                NearbyLagoon.Via.BLUETOOTH -> {
+                    val pipe = step { withContext(Dispatchers.IO) { bluetooth.connect(target.lagoon) } }
+                    relayConnection(
+                        step { RelayLink.over(pipe, ShareRoute.DEFAULT_SESSION, name, asHost = false, timeoutMs = BLUETOOTH_TIMEOUT_MS) },
+                    )
                 }
             }
-            NearbyLagoon.Via.BLUETOOTH -> relayConnection(
-                RelayLink.over(
-                    withContext(Dispatchers.IO) { bluetooth.connect(target.lagoon) },
-                    ShareRoute.DEFAULT_SESSION, name, asHost = false, timeoutMs = BLUETOOTH_TIMEOUT_MS,
-                ),
-            )
+        }
+    }
+
+    /**
+     * What a connection is built of, kept as it is made: if building fails or
+     * is cancelled half way (someone tapped Stop), all of it is closed again,
+     * newest first, instead of a relay, an announcement or a socket living on.
+     */
+    private class Building {
+        private val made = ArrayList<AutoCloseable>()
+
+        fun <T : AutoCloseable> keep(it: T): T = it.also { synchronized(made) { made += it } }
+
+        fun keep(close: () -> Unit) {
+            synchronized(made) { made += AutoCloseable { close() } }
+        }
+
+        /**
+         * Makes something that must be closed. It is let finish (each has its
+         * own timeout), so that what it opened is never dropped on the floor,
+         * then kept; and if building was cancelled meanwhile, that is noticed
+         * here, and everything is closed.
+         */
+        suspend fun <T : AutoCloseable> step(make: suspend () -> T): T {
+            val it = withContext(NonCancellable) { make() }
+            keep(it)
+            currentCoroutineContext().ensureActive()
+            return it
+        }
+
+        fun closeAll() {
+            val all = synchronized(made) { made.toList().also { made.clear() } }
+            for (c in all.asReversed()) runCatching { c.close() }
+        }
+    }
+
+    private suspend fun <T> building(block: suspend Building.() -> T): T {
+        val b = Building()
+        try {
+            return b.block()
+        } catch (e: Throwable) {
+            b.closeAll()
+            throw e
         }
     }
 
@@ -155,7 +207,7 @@ class AndroidShareConnector(context: Context) : ShareConnector {
             override fun onStopDiscoveryFailed(type: String, code: Int) = Unit
             override fun onServiceFound(info: NsdServiceInfo) = resolve(manager, info)
             override fun onServiceLost(info: NsdServiceInfo) {
-                onWifi.value = onWifi.value.filterNot { it.name == displayName(info.serviceName) }
+                onWifi.update { list -> list.filterNot { it.name == displayName(info.serviceName) } }
                 publish()
             }
         }
@@ -163,31 +215,60 @@ class AndroidShareConnector(context: Context) : ShareConnector {
         manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
     }
 
+    /** Callbacks waiting for a service's address (Android 14 and up), unregistered when the looking stops. */
+    private val infoCallbacks = HashSet<NsdManager.ServiceInfoCallback>()
+    /** Services waiting to be resolved one at a time (before Android 14 only one resolve may run at once). */
+    private val toResolve = ArrayDeque<NsdServiceInfo>()
+    private var resolving = false
+
     @Suppress("DEPRECATION")
     private fun resolve(manager: NsdManager, info: NsdServiceInfo) {
         fun add(resolved: NsdServiceInfo) {
+            if (discovery == null) return // late news after the looking stopped
             val host = if (Build.VERSION.SDK_INT >= 34) resolved.hostAddresses.firstOrNull() else resolved.host
             val address = host?.hostAddress ?: return
             val lagoon = NearbyLagoon(displayName(resolved.serviceName), address, resolved.port)
-            onWifi.value = onWifi.value.filterNot { it.name == lagoon.name } + lagoon
+            onWifi.update { list -> list.filterNot { it.name == lagoon.name } + lagoon }
             publish()
         }
         if (Build.VERSION.SDK_INT >= 34) {
-            manager.registerServiceInfoCallback(info, resolver, object : NsdManager.ServiceInfoCallback {
-                override fun onServiceInfoCallbackRegistrationFailed(code: Int) = Unit
+            val callback = object : NsdManager.ServiceInfoCallback {
+                override fun onServiceInfoCallbackRegistrationFailed(code: Int) {
+                    synchronized(infoCallbacks) { infoCallbacks.remove(this) }
+                }
                 override fun onServiceUpdated(resolved: NsdServiceInfo) {
                     add(resolved)
+                    synchronized(infoCallbacks) { infoCallbacks.remove(this) }
                     runCatching { manager.unregisterServiceInfoCallback(this) }
                 }
                 override fun onServiceLost() = Unit
                 override fun onServiceInfoCallbackUnregistered() = Unit
-            })
+            }
+            synchronized(infoCallbacks) { infoCallbacks += callback }
+            manager.registerServiceInfoCallback(info, resolver, callback)
         } else {
-            manager.resolveService(info, object : NsdManager.ResolveListener {
-                override fun onResolveFailed(info: NsdServiceInfo, code: Int) = Unit
-                override fun onServiceResolved(resolved: NsdServiceInfo) = add(resolved)
-            })
+            synchronized(toResolve) {
+                toResolve.addLast(info)
+                if (resolving) return
+                resolving = true
+            }
+            resolveNext(manager, ::add)
         }
+    }
+
+    /** Resolves the next waiting service, then the one after: a second resolve at once would fail. */
+    @Suppress("DEPRECATION")
+    private fun resolveNext(manager: NsdManager, add: (NsdServiceInfo) -> Unit) {
+        val next = synchronized(toResolve) {
+            toResolve.removeFirstOrNull().also { if (it == null) resolving = false }
+        } ?: return
+        manager.resolveService(next, object : NsdManager.ResolveListener {
+            override fun onResolveFailed(info: NsdServiceInfo, code: Int) = resolveNext(manager, add)
+            override fun onServiceResolved(resolved: NsdServiceInfo) {
+                add(resolved)
+                resolveNext(manager, add)
+            }
+        })
     }
 
     override fun stopDiscovery() {
@@ -196,6 +277,9 @@ class AndroidShareConnector(context: Context) : ShareConnector {
         onWifiDirect.value = emptyList()
         discovery?.let { runCatching { nsd?.stopServiceDiscovery(it) } }
         discovery = null
+        val callbacks = synchronized(infoCallbacks) { infoCallbacks.toList().also { infoCallbacks.clear() } }
+        if (Build.VERSION.SDK_INT >= 34) callbacks.forEach { runCatching { nsd?.unregisterServiceInfoCallback(it) } }
+        synchronized(toResolve) { toResolve.clear() }
         multicast?.release()
         multicast = null
         onWifi.value = emptyList()

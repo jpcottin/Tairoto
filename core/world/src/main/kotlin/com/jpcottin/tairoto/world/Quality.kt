@@ -9,7 +9,7 @@ enum class QualityTier(
     val label: String,
     /** Offscreen scene resolution relative to the screen. */
     val renderScale: Float,
-    /** Particles of marine snow in the water. */
+    /** Particles of marine snow in the water, both layers together (render/quality.h counts one layer). */
     val motes: Int,
     /** Animated surface refraction and glints in the composite pass. */
     val refraction: Boolean,
@@ -76,6 +76,9 @@ class QualityGovernor(
     private var easyRun = 0
     private var lastChangeMs = Long.MIN_VALUE / 2
     private var lastDownMs = Long.MIN_VALUE / 2
+    private var lastUpMs = Long.MIN_VALUE / 2
+    /** How long after a step down before trying a step up: doubles each time a step up fails. */
+    private var upWaitMs = upAfterDownMs
 
     /** Feeds one sample; returns the tier to use from now on. */
     fun onSample(s: PerfSample): QualityTier {
@@ -90,8 +93,13 @@ class QualityGovernor(
 
         val index = QualityTier.ladder.indexOf(tier)
         val sinceChange = s.timeMs - lastChangeMs
+        // A step up that has held a while succeeded: the next one may come as soon as ever.
+        if (lastUpMs >= lastDownMs && s.timeMs - lastUpMs >= FAILED_UP_WINDOW_MS) upWaitMs = upAfterDownMs
         when {
             (hot || slowRun >= slowSamplesToStepDown) && index > 0 && sinceChange >= downCooldownMs -> {
+                // Down again soon after a step up: that tier is too much for now, so wait longer
+                // before trying it again, instead of flipping between two tiers every half minute.
+                if (s.timeMs - lastUpMs < FAILED_UP_WINDOW_MS) upWaitMs = (upWaitMs * 2).coerceAtMost(MAX_UP_WAIT_MS)
                 tier = QualityTier.ladder[index - 1]
                 lastChangeMs = s.timeMs
                 lastDownMs = s.timeMs
@@ -99,9 +107,10 @@ class QualityGovernor(
                 easyRun = 0
             }
             easyRun >= easySamplesToStepUp && index < QualityTier.ladder.lastIndex &&
-                s.timeMs - lastDownMs >= upAfterDownMs -> {
+                s.timeMs - lastDownMs >= upWaitMs -> {
                 tier = QualityTier.ladder[index + 1]
                 lastChangeMs = s.timeMs
+                lastUpMs = s.timeMs
                 easyRun = 0
             }
         }
@@ -114,6 +123,9 @@ class QualityGovernor(
         const val DROP_RATIO = 0.85f
         const val EASY_FPS_RATIO = 0.97f
         const val EASY_WORK_RATIO = 0.45f
+        /** A step down this soon after a step up means the step up failed. */
+        const val FAILED_UP_WINDOW_MS = 60_000L
+        const val MAX_UP_WAIT_MS = 10 * 60_000L
     }
 }
 

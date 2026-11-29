@@ -56,12 +56,13 @@ object ArrangeTags {
 fun ArrangeOverlay(ui: ShareUi, onDone: () -> Unit, modifier: Modifier = Modifier, animate: Boolean = true) {
     val me = ui.devices.firstOrNull { it.self }
     val loop = rememberInfiniteTransition(label = "arrange")
-    val glow by loop.animateFloat(0.45f, 1f, infiniteRepeatable(tween(1300), RepeatMode.Reverse), label = "glow")
-    val path by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "path")
-    val g = if (animate) glow else 0.8f
-    val p = if (animate) path else 0.6f
+    // Read only while drawing: the canvas redraws every frame, the texts and button are not recomposed.
+    val glow = loop.animateFloat(0.45f, 1f, infiniteRepeatable(tween(1300), RepeatMode.Reverse), label = "glow")
+    val path = loop.animateFloat(0f, 1f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "path")
     Box(modifier.fillMaxSize().testTag(ArrangeTags.OVERLAY)) {
         Canvas(Modifier.fillMaxSize()) {
+            val g = if (animate) glow.value else 0.8f
+            val p = if (animate) path.value else 0.6f
             // The edges a finger crosses: a glow running all round the glass.
             val band = 22.dp.toPx()
             val c = Ocean.SeaGlass

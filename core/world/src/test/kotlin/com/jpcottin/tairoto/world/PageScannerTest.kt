@@ -123,4 +123,20 @@ class PageScannerTest {
         val edge = FishTemplate.coverage(0.4f, -FishTemplate.top(0.4f), 0.02f, 0.04f)
         assertTrue("an edge is partly covered: $edge", edge in 0.2f..0.8f)
     }
+
+    @Test fun `with its hollow square unseen, a page turned 40 degrees is still read along its long side`() {
+        // The page's corners turned 40 degrees on the photo (top left, top right, bottom right, bottom left).
+        val c = Vec2(700f, 700f)
+        val a = Math.toRadians(-40.0)
+        val half = listOf(Vec2(-560f, -400f), Vec2(560f, -400f), Vec2(560f, 400f), Vec2(-560f, 400f))
+        val where = half.map { Vec2((it.x * kotlin.math.cos(a) - it.y * kotlin.math.sin(a)).toFloat(), (it.x * kotlin.math.sin(a) + it.y * kotlin.math.cos(a)).toFloat()) + c }
+        val r = PageScanner.scan(PagePhotos.photo(1400, 1400, where, filledHole = true))
+        r as ScanResult.Found
+        // Without the hollow square the page and the page upside down look alike: either is right,
+        // a quarter turn (the long side taken for the short) is not.
+        val toPhoto = Homography.fromPoints(pageCorners, where)!!
+        val want = TemplatePage.markers.map { toPhoto.map(it) }
+        fun matches(shift: Int) = (0 until 4).all { (r.corners[it] - want[(it + shift) % 4]).length < 8f }
+        assertTrue("corners ${r.corners} against $want", matches(0) || matches(2))
+    }
 }
