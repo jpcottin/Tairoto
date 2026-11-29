@@ -71,6 +71,7 @@ struct Creature {
     // Fright
     float startleTimer = 0;
     float startleDelay = 0;
+    bool shelterHeld = false;  // a frightened chromis has settled among the branches for this fright
     Vec2 startleFrom;
 
     // Turtle

@@ -210,9 +210,10 @@ TEST(Decor, FrightenedChromisDiveIntoBranchingCoral) {
         most = std::max(most, among());
     }
     EXPECT_GE(most, 7) << "most of the school hides among the branches (" << before << " before)";
-    // And they come out again once the fright has passed.
+    // And they come out again once the fright has passed: none stays frightened.
     run(w, 25.0f);
     EXPECT_LT(among(), most);
+    for (const Creature& c : w.creatures()) EXPECT_LE(c.startleTimer, 0.0f) << "chromis " << c.id << " is still frightened";
 }
 
 TEST(Decor, TheOctopusMakesItsDenAgainstACoralHead) {

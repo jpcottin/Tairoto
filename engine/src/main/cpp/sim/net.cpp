@@ -5,6 +5,7 @@
 // then steered back toward its owner's word every step. It never eats: a
 // bite at food another device owns is a request, and that device decides.
 #include <algorithm>
+#include <cmath>
 
 #include "sim/world.h"
 
@@ -16,6 +17,17 @@ constexpr float kGhostLag = 0.08f;
 // A ghost further off than this jumps (a creature it had not heard of for long, or its first word).
 float snapDistance(const Creature& c) { return 4.0f * c.length + 20.0f; }
 constexpr float kMaxAge = 0.6f;
+}  // namespace
+
+namespace {
+// Another device's word is untrusted: one NaN or infinity would spread through a creature's body.
+bool finite(const NetState& s) {
+    const float v[] = {s.pos.x, s.pos.y, s.pos.z, s.heading, s.speed, s.vz, s.stateTimer, s.hunger,
+                       s.cover, s.rest, s.alarm, s.target.x, s.target.y, s.target.z, s.eatenMg, s.startle};
+    for (float x : v)
+        if (!std::isfinite(x)) return false;
+    return true;
+}
 }  // namespace
 
 NetState World::stateOf(const Creature& c) {
@@ -54,6 +66,7 @@ bool World::release(int64_t id, NetState* last) {
 }
 
 bool World::takeOver(int64_t id, const NetState* s) {
+    if (s && !finite(*s)) s = nullptr;  // carry on from its ghost here
     for (Creature& c : creatures_) {
         if (c.id != id) continue;
         if (!c.ghost) return false;
@@ -83,6 +96,7 @@ bool World::takeOver(int64_t id, const NetState* s) {
 }
 
 void World::ghostUpdate(const NetState& s, float age) {
+    if (!finite(s) || !std::isfinite(age)) return;
     for (Creature& c : creatures_) {
         if (c.id != s.id) continue;
         if (!c.ghost) return;  // this device simulates it: its own word counts
@@ -146,8 +160,8 @@ void World::correctGhost(Creature& c, float h) {
 // ---------------------------------------------------------------- food
 
 void World::setFoodSlot(int slot) {
+    // The serials run on: food already in the water keeps its id, and a new piece never takes it.
     foodSlot_ = (uint32_t)(slot & 0xFF) << 24;
-    nextFoodId_ = 1;
 }
 
 uint32_t World::newFoodId() {
