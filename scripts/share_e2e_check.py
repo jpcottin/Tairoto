@@ -89,6 +89,25 @@ def main(out_dir, serials):
                 intervals[cid].append((open_at.pop(cid), e["t"], slot[s]))
         for cid, st in open_at.items():
             intervals[cid].append((st, float("inf"), slot[s]))
+    # When each device was out of touch with the host (its lease lapsed): it simulates nothing then.
+    fenced = defaultdict(list)  # slot -> [(start, end)]
+    for s, ev in logs.items():
+        if s not in slot:
+            continue
+        since = None
+        for e in sorted((e for e in ev if e["ev"] == "fenced"), key=lambda e: e["t"]):
+            if e["fenced"] and since is None:
+                since = e["t"]
+            elif not e["fenced"] and since is not None:
+                fenced[slot[s]].append((since, e["t"]))
+                since = None
+        if since is not None:
+            fenced[slot[s]].append((since, float("inf")))
+
+    def out_of_touch(who, a, b):
+        """True if [who] was out of touch with the host at some moment between a and b."""
+        return any(f0 < b and f1 > a for f0, f1 in fenced[who])
+
     overlaps, gaps, lost, pauses = [], [], [], []
     for cid in sorted(ids):
         ivs = sorted(intervals.get(cid, []))
@@ -101,7 +120,13 @@ def main(out_dir, serials):
                 if b[0] - a[1] > MAX_GAP_S:
                     pauses.append((cid, a, b))
             elif b[0] - a[1] > MAX_GAP_S:
-                gaps.append((cid, a, b))
+                # Handed to a device that lost touch with the host meanwhile: it may not simulate
+                # until the host answers again. That is the lease doing its job, a pause like the
+                # ones above, not a hand-over that took too long.
+                if out_of_touch(b[2], a[1], b[0]):
+                    pauses.append((cid, a, b))
+                else:
+                    gaps.append((cid, a, b))
         last = ivs[-1] if ivs else None
         # At the end each is simulated somewhere, unless it was changing hands right then.
         if last is None or (last[1] != float("inf") and log_end - last[1] > MAX_GAP_S):
@@ -115,7 +140,7 @@ def main(out_dir, serials):
           (f" ({len(gaps)}, first {gaps[0]})" if gaps else ""))
     if pauses:
         longest = max(b[0] - a[1] for _, a, b in pauses)
-        print(f"        {len(pauses)} pauses of a device out of touch with the host (longest {longest:.1f}s): safe, not hand-overs")
+        print(f"        {len(pauses)} pauses of a device out of touch with the host (longest {longest:.1f}s): safe, not slow hand-overs")
     check(not lost, "every creature is simulated by one device at the end" +
           (f" ({len(lost)} not: {lost[:3]})" if lost else ""))
 
