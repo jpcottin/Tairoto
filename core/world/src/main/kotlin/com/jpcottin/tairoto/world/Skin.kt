@@ -19,33 +19,41 @@ import java.util.zip.Inflater
  */
 @Serializable
 data class Skin(val id: String, val data: String) {
-    init {
-        require(id.matches(Regex("[0-9a-f]{16}"))) { "a skin id is 16 hex digits: $id" }
-        require(data.length <= MAX_DATA) { "a skin is at most $MAX_DATA characters" }
-    }
+    /**
+     * Its id is 16 hex digits and its data no longer than [MAX_DATA]. Checked
+     * here rather than refused on reading: a drawing comes from files and other
+     * devices, and one bad drawing must cost only itself and its fish.
+     */
+    val isWellFormed: Boolean get() = data.length <= MAX_DATA && ID.matches(id)
 
     /** The pixels, or null when the data is damaged (a newer or broken file): such a fish is left out. */
     fun pixels(): ByteArray? = try {
-        val packed = Base64.getDecoder().decode(data)
-        val inflater = Inflater()
-        inflater.setInput(packed)
-        val out = ByteArray(BYTES)
-        var n = 0
-        while (n < BYTES && !inflater.finished()) {
-            val got = inflater.inflate(out, n, BYTES - n)
-            if (got == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
-            n += got
-        }
-        inflater.end()
-        if (n == BYTES) out else null
+        if (data.length > MAX_DATA) null else inflate(Base64.getDecoder().decode(data))
     } catch (e: IllegalArgumentException) {
         null
     } catch (e: DataFormatException) {
         null
     }
 
-    /** The data is what its id says, so a skin cannot be swapped for another under the same id. */
-    val isIntact: Boolean get() = idOf(data) == id && pixels() != null
+    private fun inflate(packed: ByteArray): ByteArray? {
+        val inflater = Inflater()
+        try {
+            inflater.setInput(packed)
+            val out = ByteArray(BYTES)
+            var n = 0
+            while (n < BYTES && !inflater.finished()) {
+                val got = inflater.inflate(out, n, BYTES - n)
+                if (got == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
+                n += got
+            }
+            return if (n == BYTES) out else null
+        } finally {
+            inflater.end()
+        }
+    }
+
+    /** Well formed, and the data is what its id says, so a skin cannot be swapped for another under the same id. */
+    val isIntact: Boolean get() = isWellFormed && idOf(data) == id && pixels() != null
 
     companion object {
         const val WIDTH = 128
@@ -53,6 +61,7 @@ data class Skin(val id: String, val data: String) {
         const val BYTES = WIDTH * HEIGHT * 4
         /** Far more than a coloured-in fish takes (noise compresses badly, so allow for a rough photo). */
         const val MAX_DATA = 64 * 1024
+        private val ID = Regex("[0-9a-f]{16}")
 
         /** A skin of these RGBA pixels ([BYTES] of them). */
         fun of(rgba: ByteArray): Skin {

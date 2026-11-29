@@ -47,10 +47,20 @@ class EntityIdAllocator(private val slot: Int, private var next: Long = 1L) {
         return EntityId((slot.toLong() shl EntityId.SLOT_SHIFT) or next++)
     }
 
-    /** Carries on after the highest serial in a restored tank, so ids are never reused. */
+    /**
+     * Carries on after the highest serial in a restored tank, so ids are never
+     * reused. A serial in the upper half of the range cannot come from this
+     * allocator in any real lagoon (it would take billions of creatures): it is
+     * from a damaged file or another device's word, and is passed over, since
+     * this allocator will never reach it either.
+     */
     fun advancePast(ids: Iterable<EntityId>) {
-        val highest = ids.filter { it.creatorSlot == slot }.maxOfOrNull { it.serial } ?: return
+        val highest = ids.filter { it.creatorSlot == slot && it.serial < SANE_SERIALS }.maxOfOrNull { it.serial } ?: return
         if (highest >= next) next = highest + 1
+    }
+
+    private companion object {
+        const val SANE_SERIALS = EntityId.SERIAL_MASK / 2
     }
 }
 

@@ -108,6 +108,51 @@ class SkinTest {
         assertEquals(1, s.scene.value.creatures.size)
     }
 
+    @Test fun `a malformed drawing costs only itself and its fish, not the whole lagoon`() {
+        val good = drawing()
+        val malformed = Skin("NOT-A-HEX-ID-123", good.data)
+        val scene = TankScene(
+            size,
+            creatures = listOf(
+                CreatureSpec(EntityId(1), "drawn_fish", 1, 40f, Vec2(10f, 10f), 10f, skin = good.id),
+                CreatureSpec(EntityId(2), "drawn_fish", 2, 40f, Vec2(10f, 10f), 10f, skin = malformed.id),
+                CreatureSpec(EntityId(3), "green_chromis", 3, 15f, Vec2(10f, 10f), 10f),
+            ),
+            skins = listOf(malformed, good),
+        )
+        val back = SavedLagoon.decode(SavedLagoon.encode(scene))!!
+        assertEquals(listOf(1L, 3L), back.creatures.map { it.id.raw })
+        assertEquals(listOf(good), back.skins)
+    }
+
+    @Test fun `the drawing a fish wears is kept, behind unused drawings and a damaged copy of itself`() {
+        val worn = drawing()
+        val unused = (1..TankScene.MAX_SKINS).map { drawing(tint = it) }
+        val damagedCopy = worn.copy(data = drawing(tint = 99).data)
+        val scene = TankScene(
+            size,
+            creatures = listOf(CreatureSpec(EntityId(1), "drawn_fish", 1, 40f, Vec2(10f, 10f), 10f, skin = worn.id)),
+            skins = unused + damagedCopy + worn,
+        )
+        val back = SavedLagoon.decode(SavedLagoon.encode(scene))!!
+        assertEquals(listOf(1L), back.creatures.map { it.id.raw })
+        assertEquals(listOf(worn), back.skins)
+    }
+
+    @Test fun `absurd numbers in a lagoon are brought back to sane ones`() {
+        val scene = TankScene(
+            TankSize(3e38f, 3e38f, 1e-30f),
+            creatures = listOf(CreatureSpec(EntityId(1), "green_chromis", 1, 1e30f, Vec2(-5e9f, 9e9f), -40f)),
+        )
+        val back = SavedLagoon.decode(SavedLagoon.encode(scene))!!
+        assertTrue(back.size.widthMm <= 4000f && back.size.depthMm >= 20f)
+        val c = back.creatures.single()
+        val range = SpeciesCatalog.require("green_chromis").lengthMm
+        assertTrue(c.lengthMm in range)
+        assertTrue(c.spawnAt.x in 0f..back.size.widthMm && c.spawnAt.y in 0f..back.size.heightMm)
+        assertTrue(c.spawnDepthMm in 0f..back.size.depthMm)
+    }
+
     @Test fun `a saved lagoon keeps its drawn fish, and drops one whose drawing is damaged`() {
         val good = drawing()
         val bad = drawing(tint = 3).let { it.copy(data = drawing(tint = 5).data) }

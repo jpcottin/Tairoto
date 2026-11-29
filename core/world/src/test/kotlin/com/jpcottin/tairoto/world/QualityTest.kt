@@ -90,4 +90,34 @@ class QualityTest {
         assertEquals(9f, m.mean, 1e-6f)
         assertEquals(3, m.size)
     }
+
+    @Test fun `a device that copes with one tier but not the next does not flip between them for ever`() {
+        // It keeps up at LOW and drops frames at HIGH, sampled every 2 s for half an hour.
+        val g = QualityGovernor(start = QualityTier.HIGH)
+        var changes = 0
+        var last = g.tier
+        var t = 0L
+        while (t < 30 * 60_000L) {
+            val fps = if (g.tier == QualityTier.LOW) 60f else 40f
+            val tier = g.onSample(sample(t, fps = fps))
+            if (tier != last) changes++
+            last = tier
+            t += 2_000
+        }
+        // Without backing off, it went up and down every ~24 s: about 150 changes.
+        assertTrue("$changes changes of tier in half an hour", changes <= 16)
+        // And it still tries now and then, rather than giving up on HIGH for good.
+        assertTrue(changes >= 4)
+    }
+
+    @Test fun `a step up that holds lets the next one come as soon as ever`() {
+        val g = QualityGovernor(start = QualityTier.HIGH)
+        var t = 0L
+        // Slow at HIGH: down to LOW, then up again after the usual wait, where it holds.
+        repeat(3) { g.onSample(sample(t, fps = 40f)); t += 2_000 }
+        assertEquals(QualityTier.LOW, g.tier)
+        while (g.tier == QualityTier.LOW && t < 60_000) { g.onSample(sample(t)); t += 2_000 }
+        assertEquals(QualityTier.HIGH, g.tier)
+        assertTrue("first step up after ${t / 1000} s", t <= 30_000)
+    }
 }

@@ -71,4 +71,10 @@ class EntitiesTest {
     @Test fun `an id prints its slot and serial`() {
         assertEquals("E2:5", EntityId((2L shl EntityId.SLOT_SHIFT) or 5L).toString())
     }
+
+    @Test fun `an absurd id from a damaged file or another device does not exhaust the allocator`() {
+        val ids = EntityIdAllocator(1)
+        ids.advancePast(listOf(EntityId((1L shl EntityId.SLOT_SHIFT) or EntityId.SERIAL_MASK), EntityId((1L shl EntityId.SLOT_SHIFT) or 7L)))
+        assertEquals(8L, ids.allocate().serial)
+    }
 }

@@ -21,6 +21,11 @@ object PagePhotos {
      * where it is left white), its corners where [where] says in the photo,
      * lit unevenly, on a wooden table. [cover] hides one corner square.
      */
+    private fun inMarker(p: Vec2, i: Int): Boolean {
+        val m = TemplatePage.markers[i]
+        return kotlin.math.abs(p.x - m.x) <= TemplatePage.MARKER_MM / 2 && kotlin.math.abs(p.y - m.y) <= TemplatePage.MARKER_MM / 2
+    }
+
     fun photo(
         w: Int,
         h: Int,
@@ -29,6 +34,8 @@ object PagePhotos {
         cover: Int? = null,
         seed: Int = 1,
         paint: (Float, Float) -> FloatArray? = ::stripes,
+        /** The hollow top-left square photographed filled in (blurred, or inked over). */
+        filledHole: Boolean = false,
     ): Picture {
         val toPage = Homography.fromPoints(where, pageCorners)!!
         val rnd = Random(seed)
@@ -39,7 +46,9 @@ object PagePhotos {
             var rgb: FloatArray
             if (p.x < 0 || p.y < 0 || p.x > TemplatePage.WIDTH_MM || p.y > TemplatePage.HEIGHT_MM) {
                 rgb = floatArrayOf(0.32f, 0.27f, 0.22f)
-            } else if (TemplatePage.inkAt(p) && (cover == null || (p - TemplatePage.markers[cover]).length > TemplatePage.MARKER_MM)) {
+            } else if ((TemplatePage.inkAt(p) || (filledHole && inMarker(p, 0))) &&
+                (cover == null || (p - TemplatePage.markers[cover]).length > TemplatePage.MARKER_MM)
+            ) {
                 rgb = floatArrayOf(0.08f, 0.08f, 0.09f)
             } else {
                 rgb = floatArrayOf(0.96f, 0.94f, 0.9f)
