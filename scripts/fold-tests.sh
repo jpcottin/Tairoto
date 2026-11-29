@@ -25,9 +25,17 @@ sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 
 if ! adb -s "$SERIAL" get-state >/dev/null 2>&1; then
     "$sdk/emulator/emulator" -avd "$AVD" -port "$PORT" -grpc "$GRPC" -gpu "${GPU:-host}" \
-        -no-snapshot -no-boot-anim -no-audio >/dev/null 2>&1 &
-    adb -s "$SERIAL" wait-for-device
-    until [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
+        -no-snapshot -no-boot-anim -no-audio > "${LOG:-/tmp/$AVD.log}" 2>&1 &
+    emu=$!
+    booted() { [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
+    # Ten minutes at most, and not a moment longer once the emulator has gone.
+    for _ in $(seq 300); do booted && break; kill -0 "$emu" 2>/dev/null || break; sleep 2; done
+    if ! booted; then
+        echo "$SERIAL did not boot; the emulator said:" >&2
+        tail -30 "${LOG:-/tmp/$AVD.log}" >&2
+        kill "$emu" 2>/dev/null || true
+        exit 1
+    fi
 fi
 a() { adb -s "$SERIAL" "$@"; }
 a shell svc wifi disable

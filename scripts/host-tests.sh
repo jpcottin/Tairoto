@@ -25,15 +25,18 @@ if [ -z "$gtest" ]; then
 fi
 
 cxx="${CXX:-c++}"
-# Google Test is compiled once and kept; the project sources every time.
-if [ ! -f "$out/gtest.o" ] || [ "$gtest/src/gtest-all.cc" -nt "$out/gtest.o" ]; then
-    "$cxx" -std=c++17 -O2 -I"$gtest/include" -I"$gtest" -c "$gtest/src/gtest-all.cc" -o "$out/gtest.o"
-    "$cxx" -std=c++17 -O2 -I"$gtest/include" -I"$gtest" -c "$gtest/src/gtest_main.cc" -o "$out/gtest_main.o"
+# Google Test is compiled once and kept, per compiler and per Google Test (another NDK, another
+# compiler: built again rather than linked against other headers); the project sources every time.
+gt="$out/gtest-$(printf '%s %s' "$cxx" "$gtest" | cksum | cut -d' ' -f1)"
+mkdir -p "$gt"
+if [ ! -f "$gt/gtest.o" ] || [ "$gtest/src/gtest-all.cc" -nt "$gt/gtest.o" ]; then
+    "$cxx" -std=c++17 -O2 -I"$gtest/include" -I"$gtest" -c "$gtest/src/gtest-all.cc" -o "$gt/gtest.o"
+    "$cxx" -std=c++17 -O2 -I"$gtest/include" -I"$gtest" -c "$gtest/src/gtest_main.cc" -o "$gt/gtest_main.o"
 fi
 "$cxx" -std=c++17 -O2 -g -Wall -Wextra -Werror \
     -I"$cpp" -I"$gtest/include" \
     "$cpp/test/sim_test.cpp" "$cpp/test/mesh_test.cpp" "$cpp/test/feeding_test.cpp" "$cpp/test/bottom_test.cpp" "$cpp/test/decor_test.cpp" "$cpp/test/net_test.cpp" "$cpp/test/audio_test.cpp" \
     "$cpp/sim/world.cpp" "$cpp/sim/feeding.cpp" "$cpp/sim/bottom.cpp" "$cpp/sim/decor.cpp" "$cpp/sim/net.cpp" "$cpp/sim/current.cpp" "$cpp/render/mesh.cpp" "$cpp/audio/synth.cpp" \
-    "$out/gtest.o" "$out/gtest_main.o" \
+    "$gt/gtest.o" "$gt/gtest_main.o" \
     -lpthread -o "$out/engine_tests"
 exec "$out/engine_tests" "$@"

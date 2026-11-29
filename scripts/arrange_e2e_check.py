@@ -62,6 +62,9 @@ def main(out_dir, host, guest):
         h_ids = set(host_scene[-1]["ids"])
         brought = g_ids - h_ids
         check(len(brought) > 0, f"the guest brought {len(brought)} creatures of its own")
+    else:
+        # No scene line from one of them: sharing never started there. That fails, it is not skipped.
+        check(False, "both devices logged their scene")
     # The most it simulated at once: a guest out of touch for a moment (fenced) simulates nothing
     # until the host answers again, so the last word alone may be a pause, on a slow machine.
     status = [e for e in logs[guest] if e["ev"] == "status"]
