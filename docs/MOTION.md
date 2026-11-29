@@ -204,4 +204,7 @@ Every creature is simulated by exactly one device. On the others, a **ghost**
 runs the same step functions (so its body, tail and fins animate the same
 way) but is pulled every step toward its owner's dead-reckoned word, and
 never eats: a bite at another device's food is a request that device answers.
+Its sounds and clouds (a ray bursting from the sand, a breath at the surface,
+octopus ink) are its owner's to make: on a ghost they are muted, or they would
+fire again at every step as the ghost is put back to its owner's word.
 See [SHARING.md](SHARING.md#ghosts-anticipating-movement).

@@ -3,6 +3,7 @@
 // the test carries their words across at 15 Hz, as the network would.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 
 #include "sim/world.h"
@@ -308,4 +309,53 @@ TEST(Shared, OnlyThisDevicesOwnFoodIsSentAsScent) {
     auto scents = b.ownScents();
     ASSERT_FALSE(scents.empty());
     for (const Scent& s : scents) EXPECT_LT(length(s.at - Vec2(30, 30)), 12.0f);
+}
+
+TEST(Shared, AGhostDoesNotRepeatItsOwnersMomentsEveryStep) {
+    // A ray hiding in the sand whose owner's timer has run out: on the owner's screen it bursts out
+    // once. Its ghost, put back to "hiding, timer 0" after every step, must not burst at every step.
+    World w = lagoon(5);
+    w.spawn(1, Visual::EagleRay, Locomotion::Glide, SpeciesParams::eagleRay(), 32, 7, Vec3(100, 100, kDepth - 1), true);
+    NetState s;
+    s.id = 1;
+    s.pos = Vec3(100, 100, kDepth - 1);
+    s.behavior = Behavior::Hide;
+    s.stateTimer = 0.0f;
+    s.cover = 1.0f;
+    w.ghostUpdate(s, 0.0f);
+    w.takeSounds();
+    for (int i = 0; i < 60; i++) w.step(kDt);
+    EXPECT_TRUE(w.clouds().empty()) << w.clouds().size() << " clouds from a ghost";
+    EXPECT_TRUE(w.takeSounds().empty());
+}
+
+TEST(Shared, AWordThatIsNotANumberIsIgnored) {
+    World w = lagoon(6);
+    chromis(w, 1, Vec3(100, 100, 20), true);
+    NetState s = World::stateOf(only(w, 1));
+    s.pos.x = std::nanf("");
+    w.ghostUpdate(s, 0.0f);
+    for (int i = 0; i < 30; i++) w.step(kDt);
+    const Creature& c = only(w, 1);
+    EXPECT_TRUE(std::isfinite(c.pos.x) && std::isfinite(c.pos.y) && std::isfinite(c.heading));
+    // Taking it over with such a word carries on from the ghost instead.
+    EXPECT_TRUE(w.takeOver(1, &s));
+    w.step(kDt);
+    EXPECT_TRUE(std::isfinite(only(w, 1).pos.x));
+}
+
+TEST(Shared, ChangingTheFoodSlotNeverReusesAnIdStillInTheWater) {
+    World w = lagoon(7);
+    w.setFoodSlot(0);
+    w.dropFood(Vec2(100, 100), FoodKind::Pellet, 3);
+    w.step(kDt);
+    // Sharing starts: this device is the host, slot 0 again.
+    w.setFoodSlot(0);
+    w.dropFood(Vec2(150, 100), FoodKind::Pellet, 3);
+    w.step(kDt);
+    std::vector<uint32_t> ids;
+    for (const Food& f : w.food()) ids.push_back(f.id);
+    std::sort(ids.begin(), ids.end());
+    EXPECT_EQ(ids.end(), std::adjacent_find(ids.begin(), ids.end())) << "two pieces of food share an id";
+    EXPECT_EQ(6u, ids.size());
 }

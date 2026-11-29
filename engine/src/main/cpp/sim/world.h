@@ -53,6 +53,8 @@ public:
     static constexpr int kMaxSubsteps = 12;
     /** Creature and decoration ages only drive animation; they wrap at this, keeping a float precise. */
     static constexpr float kAgeWrapS = 4096.0f;
+    /** The neighbour grid's cells are never bigger than this (mm). */
+    static constexpr float kMaxGridCellMm = 60.0f;
 
     void setTank(const Tank& t);
     const Tank& tank() const { return tank_; }
@@ -231,6 +233,8 @@ private:
     SpatialGrid grid_;
     Rng rng_{1};
     double time_ = 0;
+    /** True while a ghost is stepped: its sounds and clouds are its owner's to make. */
+    bool effectsMuted_ = false;
     float accumulator_ = 0;
 
     std::vector<Food> food_;
