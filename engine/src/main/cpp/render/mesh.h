@@ -108,7 +108,7 @@ public:
 
 private:
     void fish(const Creature& c, Mesh& m);
-    void drawn(const Creature& c, Mesh& m, const CameraParams& cam, float now);
+    void drawn(const Creature& c, Mesh& m, const CameraParams& cam, double now);
     void turtle(const Creature& c, Mesh& m);
     void food(const Food& f, Mesh& m);
     void ray(const Creature& c, Mesh& m, float floorZ);
@@ -133,10 +133,10 @@ private:
      */
     struct Roll {
         float side = 1;
-        float seen = 0;
+        double seen = 0;
     };
     std::unordered_map<int64_t, Roll> rolls_;
-    float lastBuild_ = -1;
+    double lastBuild_ = -1;
 };
 
 }  // namespace dt

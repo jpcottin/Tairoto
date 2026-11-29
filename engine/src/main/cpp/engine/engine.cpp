@@ -55,6 +55,13 @@ void Engine::setWindow(ANativeWindow* window) {
     // Blocks: when the surface goes away the window must be released before
     // the UI thread returns from its callback.
     runOnThread([this, window] {
+        // The same window again (Android reports every size change): nothing to tear down, the
+        // renderer picks the new size up itself. Rebuilding would stall the UI thread for nothing.
+        if (window && window == window_) {
+            ANativeWindow_release(window);
+            updateAudio();
+            return;
+        }
         if (window_) {
             renderer_->detach();
             ANativeWindow_release(window_);
@@ -223,7 +230,7 @@ EngineStats Engine::stats() {
     runOnThread([this] {
         std::lock_guard<std::mutex> lock(statsMutex_);
         stats_.creatures = (int)world_.creatures().size();
-        stats_.simTime = world_.time();
+        stats_.simTime = (float)world_.time();
         stats_.food = (int)world_.food().size();
         stats_.foodMg = (float)world_.foodMass();
         stats_.eatenMg = (float)world_.ledger().eaten;
@@ -289,6 +296,14 @@ void Engine::run() {
             }
         }
     }
+    // What was asked before the end still runs: a caller blocked in runOnThread would otherwise
+    // wait on a promise that is never kept, and a window handed over would never be released.
+    std::deque<std::function<void()>> rest;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        rest.swap(queue_);
+    }
+    for (auto& fn : rest) fn();
     renderer_->cleanup();
     if (window_) ANativeWindow_release(window_);
     window_ = nullptr;
@@ -329,7 +344,12 @@ void Engine::frame() {
     // Work is the CPU time of this frame, not counting the wait for the next
     // swapchain image (that is the display pacing us, not work).
     double work = (double)(beforeDraw - start) + (double)(end - beforeDraw) * 0.35;
-    if (!perf_) perf_ = new PerfHint(16'666'667);
+    // The budget the scheduler is told: the frame cap when there is one (the wallpaper, a
+    // screensaver), else a 60 Hz frame.
+    const int64_t budgetNs = minFrameNs_ > 0 ? minFrameNs_ : 16'666'667;
+    if (!perf_) perf_ = new PerfHint(budgetNs);
+    else if (budgetNs != perfBudgetNs_) perf_->setTarget(budgetNs);
+    perfBudgetNs_ = budgetNs;
     perf_->report((int64_t)work);
 
     fpsFrames_ += shown ? 1 : 0;
@@ -356,7 +376,7 @@ void Engine::frame() {
     stats_.gpu = renderer_->gpuName();
     stats_.quality = (int)quality_;
     stats_.vulkan = 1;
-    stats_.simTime = world_.time();
+    stats_.simTime = (float)world_.time();
     stats_.food = (int)world_.food().size();
     stats_.foodMg = (float)world_.foodMass();
     stats_.eatenMg = (float)world_.ledger().eaten;

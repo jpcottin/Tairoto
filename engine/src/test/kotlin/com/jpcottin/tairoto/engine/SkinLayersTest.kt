@@ -35,4 +35,16 @@ class SkinLayersTest {
         l.unwear(5); l.unwear(5)
         assertEquals(0 to true, l.place("z"))
     }
+
+    @Test fun `a drawing that could not be read gives its layer back, and is not taken to be there`() {
+        val l = SkinLayers(capacity = 1)
+        assertEquals(0 to true, l.place("a"))
+        l.wear(1, 0)
+        l.unwear(1)
+        // "b" takes the only layer, which still holds "a"'s pixels, but cannot be decoded.
+        assertEquals(0 to true, l.place("b"))
+        l.forget("b")
+        // Next time "b" comes, it must be uploaded again rather than wear "a"'s pixels.
+        assertEquals(0 to true, l.place("b"))
+    }
 }

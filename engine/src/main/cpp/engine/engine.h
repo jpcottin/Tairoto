@@ -146,6 +146,7 @@ private:
     Mesh mesh_;
     Renderer* renderer_ = nullptr;
     PerfHint* perf_ = nullptr;
+    int64_t perfBudgetNs_ = 0;
     ANativeWindow* window_ = nullptr;
     CameraParams camera_;
     Quality quality_ = Quality::High;

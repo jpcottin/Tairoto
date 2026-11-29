@@ -25,6 +25,15 @@ class SkinLayers(private val capacity: Int = MAX) {
         return free to true
     }
 
+    /**
+     * Takes back a layer [place] just gave a drawing that could not be read:
+     * the layer is free again, and the drawing is not taken to be there.
+     */
+    fun forget(skinId: String) {
+        val layer = layerOf.remove(skinId) ?: return
+        if (skinIn[layer] == skinId) skinIn[layer] = null
+    }
+
     /** A fish now wears the drawing in [layer]. */
     fun wear(creature: Long, layer: Int) {
         unwear(creature)

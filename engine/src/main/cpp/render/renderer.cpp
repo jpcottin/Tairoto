@@ -402,6 +402,12 @@ void Renderer::recordSkinUploads(VkCommandBuffer cb) {
     if (!skinsCleared_) {
         VkClearColorValue clear{};
         vkCmdClearColorImage(cb, skinImage_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &all);
+        // The clear and the copies below both write the image: the copies wait for the clear.
+        VkImageMemoryBarrier cw = ib;
+        cw.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        cw.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        cw.oldLayout = cw.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &cw);
     }
     std::vector<VkBufferImageCopy> copies;
     for (int i = 0; i < kMaxSkins; i++) {
@@ -554,7 +560,7 @@ bool Renderer::createRenderPasses() {
 }
 
 bool Renderer::createPipelines() {
-    if (floorPipe_) return true;
+    if (floorPipe_ && compositePipe_) return true;
     struct Spec {
         const uint32_t* vs;
         size_t vsBytes;
@@ -585,6 +591,7 @@ bool Renderer::createPipelines() {
     };
 
     for (const Spec& s : specs) {
+        if (*s.out) continue;  // already built (only the composite one goes when the format changes)
         VkShaderModule vs = makeModule(device_, s.vs, s.vsBytes);
         VkShaderModule fs = makeModule(device_, s.fs, s.fsBytes);
         if (!vs || !fs) {
@@ -775,9 +782,17 @@ bool Renderer::createSwapchain() {
         }
     }
     if (compositePass_ && chosen.format != swapFormat_) {
-        // A different format would need new composite pipelines; keep the old one if offered.
+        // A different format needs a new composite pass and pipeline: keep the old format if offered.
         for (auto& f : formats)
             if (f.format == swapFormat_) chosen = f;
+        if (chosen.format != swapFormat_) {
+            // Not offered: drop both, rebuilt below (createRenderPasses) and in createPipelines.
+            vkDeviceWaitIdle(device_);
+            if (compositePipe_) vkDestroyPipeline(device_, compositePipe_, nullptr);
+            vkDestroyRenderPass(device_, compositePass_, nullptr);
+            compositePipe_ = VK_NULL_HANDLE;
+            compositePass_ = VK_NULL_HANDLE;
+        }
     }
     swapFormat_ = chosen.format;
 
@@ -893,7 +908,8 @@ void Renderer::recreateSwapchain(bool surfaceToo) {
         destroySurface();
         if (!window_ || !createSurface()) return;
     }
-    swapchainReady_ = createSwapchain();
+    // The pipelines too: a first attach whose swapchain failed never got as far as building them.
+    swapchainReady_ = createSwapchain() && createPipelines();
     if (!swapchainReady_) DT_LOGW("swapchain rebuild failed; will retry");
 }
 
@@ -1059,7 +1075,10 @@ bool Renderer::draw(const FrameInput& in) {
     u.outSize[3] = (float)sceneExtent_.height;
     u.origin[0] = c.origin.x;
     u.origin[1] = c.origin.y;
-    u.origin[2] = in.time;
+    // Shaders take time as a float: given from a base that moves on every kShaderTimeWrapS, so it
+    // stays precise however long the lagoon has run (the caustics jump once, unseen, at each move).
+    const double timeBase = std::floor(in.time / kShaderTimeWrapS) * kShaderTimeWrapS;
+    u.origin[2] = (float)(in.time - timeBase);
     u.origin[3] = (float)(int)in.quality;
     u.tank[0] = in.tank.width;
     u.tank[1] = in.tank.height;
@@ -1082,7 +1101,7 @@ bool Renderer::draw(const FrameInput& in) {
         const Ripple& rp = in.ripples[i];
         u.ripples[i][0] = rp.at.x;
         u.ripples[i][1] = rp.at.y;
-        u.ripples[i][2] = rp.start;
+        u.ripples[i][2] = (float)(rp.start - timeBase);
         u.ripples[i][3] = rp.amplitude;
     }
     std::memcpy(f.uboMap, &u, sizeof(u));
