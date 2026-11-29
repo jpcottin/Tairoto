@@ -303,7 +303,7 @@ private fun NearbyRow(lagoon: NearbyLagoon, onJoin: () -> Unit) {
                     },
                     style = MaterialTheme.typography.labelMedium, color = Ocean.Mist)
             }
-            FilledTonalButton(onClick = onJoin) { Text("Join") }
+            FilledTonalButton(onClick = onJoin, modifier = Modifier.semantics { contentDescription = "Join ${lagoon.name}'s lagoon" }) { Text("Join") }
         }
     }
 }
@@ -457,7 +457,8 @@ fun TableMap(
     selected: DeviceId? = null,
     onSelect: (ShareDeviceUi) -> Unit = {},
 ) {
-    val pulse by rememberInfiniteTransition(label = "self").animateFloat(
+    // Read only while drawing (a lambda, not a value): the map's boxes are not recomposed every frame.
+    val pulse = rememberInfiniteTransition(label = "self").animateFloat(
         0.35f, 1f, infiniteRepeatable(tween(1400), RepeatMode.Reverse), label = "pulse",
     )
     BoxWithConstraints(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -475,7 +476,7 @@ fun TableMap(
                     }
                 },
         ) {
-            TableMapContent(devices, tank, pulse, mapW, mapH, onMove, selected, onSelect)
+            TableMapContent(devices, tank, { pulse.value }, mapW, mapH, onMove, selected, onSelect)
         }
     }
 }
@@ -495,7 +496,7 @@ private fun Modifier.sideways() = layout { measurable, constraints ->
 private fun TableMapContent(
     devices: List<ShareDeviceUi>,
     tank: TankSize,
-    pulse: Float,
+    pulse: () -> Float,
     mapW: Dp,
     mapH: Dp,
     onMove: ((ShareDeviceUi, Vec2, Int) -> Unit)?,
@@ -566,7 +567,7 @@ private fun TableMapContent(
                     // A screen: dark glass with a bezel, this one glowing, the picked one bright.
                     drawRoundRect(Color(0xCC041A20), cornerRadius = r)
                     val edge = when {
-                        d.self -> Ocean.SeaGlass.copy(alpha = pulse)
+                        d.self -> Ocean.SeaGlass.copy(alpha = pulse())
                         picked -> Ocean.Foam
                         else -> Ocean.Foam.copy(alpha = 0.55f)
                     }
