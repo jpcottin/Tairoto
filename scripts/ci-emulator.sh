@@ -53,8 +53,14 @@ fi
 
 # adb first: a fresh machine makes its key when the server first starts, and the emulator
 # trusts the key it finds when it boots; the other way round, adb is never let in.
+# EMULATOR picks the emulator binary: the stable one by default, or the preview channel's
+# (sdkmanager --channel=3 "emulators/latest") with EMULATOR=$sdk/emulators/latest/emulator.
+emulator="${EMULATOR:-$sdk/emulator/emulator}"
+[ -x "$emulator" ] || { echo "no emulator at $emulator" >&2; exit 1; }
+version=$("$emulator" -version 2>/dev/null || true)
+echo "$version" | grep -m1 -i "emulator version" || true
 adb start-server > /dev/null 2>&1 || true
-"$sdk/emulator/emulator" -avd "$AVD" -port "$PORT" -gpu lavapipe -no-window -no-snapshot \
+"$emulator" -avd "$AVD" -port "$PORT" -gpu lavapipe -no-window -no-snapshot \
     -no-audio -no-boot-anim -camera-back none -camera-front none > "${LOG:-/tmp/$AVD.log}" 2>&1 &
 log="${LOG:-/tmp/$AVD.log}"
 booted() { [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }

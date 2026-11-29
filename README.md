@@ -182,18 +182,23 @@ adb shell am start -n com.jpcottin.tairoto/.MainActivity --ez tairoto.ci true --
 
 ### Continuous integration
 
-Every push runs three jobs on GitHub Actions (`.github/workflows/ci.yml`):
+Every push runs five jobs on GitHub Actions (`.github/workflows/ci.yml`):
 
-- **checks**: the Kotlin unit tests (core, engine, view model), the Compose
-  screenshot tests, the native C++ tests on the host, and the build.
-- **ui-tests**: the instrumented UI tests on a headless emulator that draws
-  with lavapipe, Mesa's software Vulkan, so no GPU is needed and every run
-  draws the same pixels (`scripts/ci-emulator.sh` makes the same emulator
+- **checks**: the Kotlin unit tests (core, engine, view model, watch), the
+  Compose screenshot tests, the native C++ tests on the host, and the build.
+- **ui-tests**: the instrumented UI tests on a headless AOSP emulator that
+  draws with lavapipe, Mesa's software Vulkan, so no GPU is needed and every
+  run draws the same pixels (`scripts/ci-emulator.sh` makes the same emulator
   locally, on its own port).
-- **two-emulators**: one lagoon on two lavapipe emulators: a finger swiped
-  across both lays them side by side (`scripts/arrange-e2e.sh`), and fish
-  change hands through the relay and over emulated Bluetooth, never simulated
-  twice, no food lost (`scripts/share-e2e.sh`).
+- **ui-tests-google-apis**: the same tests on a Google APIs 37.0 phone, run by
+  the Android Emulator's preview channel (`EMULATOR=` in `ci-emulator.sh`).
+- **two-emulators** (reported, not required): one lagoon on two AOSP 37.0
+  emulators run by the preview emulator: a finger swiped across both lays
+  them side by side (`scripts/arrange-e2e.sh`), and fish change hands through
+  the relay, never simulated twice, no food lost (`scripts/share-e2e.sh`).
+  Two emulators drawing in software on the runner's four shared CPUs are
+  sometimes too starved for it, so run both scripts locally before merging.
+- **bluetooth** (reported, not required): the same over emulated Bluetooth.
 
 The pictures above come from `scripts/readme-media.sh`, recorded on emulators
 that draw on the computer's GPU.
