@@ -893,7 +893,11 @@ class TankViewModel(
         within(job).launch { watchIdle() }
         netLog(json("share", "role" to r.name.lowercase(), "self" to sh.self.slot, "name" to sh.self.name, "t" to sh.sharedNow()))
         // Who is in the lagoon as it starts here, so a log can account for every one of them.
-        netLog(json("scene", "self" to sh.self.slot, "ids" to RawJson(ns.scene.value.creatures.joinToString(",", "[", "]") { it.id.raw.toString() })))
+        netLog(json("scene", "self" to sh.self.slot, "ids" to RawJson(ns.scene.value.creatures.joinToString(",", "[", "]") { it.id.raw.toString() }),
+                // What this device simulates from the start (a guest's own fish), for the checks across devices.
+                "mine" to RawJson(ns.scene.value.creatures.filter { sh.ownerOf(it.id) == sh.self }.joinToString(",", "[", "]") { it.id.raw.toString() }),
+            ),
+        )
     }
 
     /** The screens on the table; two devices of the same name (two of one model) are told apart by number. */
