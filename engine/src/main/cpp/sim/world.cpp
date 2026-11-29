@@ -163,7 +163,9 @@ void World::stepFixed(float h) {
         if (down && c.pos.z > tank_.depth - 0.3f * c.length - 2.0f) grounded_.push_back(i);
     }
     for (auto& c : creatures_) {
+        // Only animation reads it (noise, sines): wrapped, so a float keeps its precision for ever.
         c.age += h;
+        if (c.age > kAgeWrapS) c.age -= kAgeWrapS;
         switch (c.loco) {
             case Locomotion::Paddle: stepTurtle(c, h); break;
             case Locomotion::Glide: stepRay(c, h); break;

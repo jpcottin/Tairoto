@@ -117,6 +117,38 @@ class NativeTankTest {
         }
     }
 
+    @Test fun closingWhileAnotherThreadIsInsideWaitsForItAndLaterCallsAreRefused() {
+        repeat(20) {
+            val t = NativeTank()
+            val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+            val failures = java.util.concurrent.atomic.AtomicInteger(0)
+            val pollers = List(3) {
+                Thread {
+                    while (!stop.get()) {
+                        try {
+                            t.stats()
+                            t.snapshot()
+                            t.tap(Vec2(10f, 10f))
+                        } catch (_: IllegalStateException) {
+                            // Closed: refused cleanly, which is what we want.
+                        } catch (e: Throwable) {
+                            failures.incrementAndGet()
+                        }
+                    }
+                }.apply { start() }
+            }
+            Thread.sleep(20)
+            t.close()
+            Thread.sleep(10)
+            stop.set(true)
+            pollers.forEach { it.join(2_000) }
+            assertEquals(0, failures.get())
+            // After close, commands do nothing and queries say the tank is closed.
+            t.tap(Vec2(1f, 1f))
+            assertTrue(runCatching { t.stats() }.exceptionOrNull() is IllegalStateException)
+        }
+    }
+
     @Test fun closingTwiceIsHarmless() {
         val t = NativeTank()
         t.close()

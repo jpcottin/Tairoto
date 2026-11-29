@@ -183,6 +183,7 @@ void World::stepDecor(float h) {
     const float D = tank_.depth;
     for (Decor& d : decor_) {
         d.age += h;
+        if (d.age > kAgeWrapS) d.age -= kAgeWrapS;
         if (d.kind != DecorKind::GiantClam) continue;
         // A clam feels a shadow pass over it, or a creature come close.
         bool threat = false;

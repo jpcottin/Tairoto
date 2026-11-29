@@ -187,17 +187,17 @@ void MeshBuilder::food(const Food& f, Mesh& m) {
     e.tri(centre, prev, first);
 }
 
-void MeshBuilder::drawn(const Creature& c, Mesh& m, const CameraParams& cam, float now) {
+void MeshBuilder::drawn(const Creature& c, Mesh& m, const CameraParams& cam, double now) {
     const float L = c.length;
     const float seed = hash01(c.seed);
     // Which side shows: a drawing swims nose first the way it was drawn, so to
     // the left it shows as drawn and to the right it rolls over to show the
     // other side, as a real fish would.
     Roll& roll = rolls_[c.id];
-    const float dt = lastBuild_ < 0 ? 0.0f : clamp(now - lastBuild_, 0.0f, 0.1f);
+    const float dt = lastBuild_ < 0 ? 0.0f : clamp((float)(now - lastBuild_), 0.0f, 0.1f);
     Vec2 onScreen = cam.toScreen(fromAngle(c.heading));
     if (roll.seen == 0) roll.side = onScreen.x <= 0 ? 1.0f : -1.0f;
-    roll.seen = now + 1e-3f;
+    roll.seen = now + 1e-3;
     float want = onScreen.x < -0.2f ? 1.0f : (onScreen.x > 0.2f ? -1.0f : (roll.side >= 0 ? 1.0f : -1.0f));
     roll.side += clamp(want - roll.side, -dt * 3.5f, dt * 3.5f);
     const float width = L * c.sp.bodyWidth * 0.5f * std::max(std::fabs(roll.side), 0.08f);
