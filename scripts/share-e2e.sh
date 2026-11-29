@@ -35,6 +35,7 @@ trap 'kill $relay_pid 2>/dev/null || true' EXIT
 sleep 1
 
 adbs() { adb -s "$1" "${@:2}"; }
+source scripts/await-app.sh
 
 for s in "${serials[@]}"; do
     echo "Installing on $s"
@@ -59,14 +60,17 @@ launch() {
 if [ "$via" = relay ]; then route="10.0.2.2:$port"; gap=2; else route="$via"; gap=${JOIN_GAP:-6}; fi
 echo "Hosting on ${serials[0]} (via $via)"
 launch "${serials[0]}" host
-sleep 4
+await_app "${serials[0]}"
+sleep 2
 for s in "${serials[@]:1}"; do
     echo "Joining from $s"
     launch "$s" join
+    await_app "$s"
     sleep "$gap"
 done
 echo "Letting the lagoon settle (${settle}s)"
 sleep "$settle"
+for s in "${serials[@]}"; do await_app "$s"; done
 
 # The frenzy: strokes of flakes and a few pellets across the middle screen.
 mid=${serials[1]}
