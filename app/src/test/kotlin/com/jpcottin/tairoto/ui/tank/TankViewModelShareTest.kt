@@ -544,4 +544,47 @@ class TankViewModelShareTest {
         assertTrue(!guest.vm.ui.value.share.rejoining)
         assertEquals(tries, connector.targets.size)
     }
+
+    @Test fun `stopping while waiting to be let in closes the connection, and says nothing went wrong`() = shareTest {
+        // Nobody hosts: the guest connects, then waits for an answer that does not come.
+        val connector = FakeShareConnector(network())
+        val d = device(connector, "Phone", 2)
+        d.vm.joinLagoon(JoinTarget.Relay(RelayAddress.EMULATOR_HOST))
+        advanceTimeBy(1_000)
+        assertEquals(SharePhase.CONNECTING, d.vm.ui.value.share.phase)
+        d.vm.stopSharing()
+        advanceTimeBy(500)
+        assertEquals(SharePhase.OFF, d.vm.ui.value.share.phase)
+        assertNull(d.vm.ui.value.share.message)
+        assertEquals("the connection made is closed", 1, connector.closes)
+    }
+
+    @Test fun `going to the background while connecting stops it`() = shareTest {
+        val connector = FakeShareConnector(network())
+        val d = device(connector, "Phone", 2)
+        d.vm.joinLagoon(JoinTarget.Relay(RelayAddress.EMULATOR_HOST))
+        advanceTimeBy(1_000)
+        d.vm.onBackground()
+        advanceTimeBy(500)
+        assertEquals(SharePhase.OFF, d.vm.ui.value.share.phase)
+        assertEquals(1, connector.closes)
+    }
+
+    @Test fun `a guest leaving never saves the host's lagoon as its own`() = shareTest {
+        val connector = FakeShareConnector(network())
+        val host = device(connector, "Tablet", 1)
+        host.vm.shareLagoon(ShareRoute.Nearby)
+        advanceTimeBy(500)
+        val guest = device(connector, "Phone", 2)
+        val own = guest.store.scene!!.creatures.map { it.id }.toSet()
+        guest.vm.joinLagoon(JoinTarget.Relay(RelayAddress.EMULATOR_HOST))
+        advanceTimeBy(1_000)
+        // Stop, and straight away the app goes to the background (it saves) while the goodbye goes out.
+        guest.vm.stopSharing()
+        runCurrent()
+        guest.vm.saveNow()
+        advanceTimeBy(2_000)
+        val saved = guest.store.scene!!.creatures.map { it.id }.toSet()
+        assertEquals(own, saved)
+    }
 }
