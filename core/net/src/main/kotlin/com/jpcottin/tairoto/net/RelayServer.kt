@@ -30,6 +30,8 @@ class RelayServer(
     port: Int? = 0,
     bindTo: InetAddress? = null,
     private val log: (String) -> Unit = {},
+    /** How long a connection may take to say who it is. */
+    private val joinTimeoutMs: Long = JOIN_TIMEOUT_MS,
 ) : AutoCloseable {
     private val server: ServerSocket? = port?.let { p ->
         ServerSocket().apply {
@@ -43,8 +45,12 @@ class RelayServer(
     private val running = AtomicBoolean(true)
     private val lock = Any()
     private val sessions = HashMap<String, Session>()
-    private val acceptor = server?.let { Thread({ acceptLoop(it) }, "relay-accept").apply { isDaemon = true; start() } }
     private val open = HashSet<Connection>()
+    private val watchdog = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "relay-watchdog").apply { isDaemon = true }
+    }
+    // Last: the accept thread may take a connection at once, and everything above must be ready.
+    private val acceptor = server?.let { Thread({ acceptLoop(it) }, "relay-accept").apply { isDaemon = true; start() } }
 
     private class Session(val name: String) {
         val members = LinkedHashMap<Int, Connection>()
@@ -68,6 +74,8 @@ class RelayServer(
         fun start() {
             writer.start()
             Thread({ readLoop() }, "relay-read").apply { isDaemon = true; start() }
+            // A connection that never says who it is (or stalls half way) is let go.
+            watchdog.schedule({ if (open && session == null) { log("connection ${raw.label}: no JOIN in time"); close() } }, joinTimeoutMs, TimeUnit.MILLISECONDS)
         }
 
         fun send(f: Frame) {
@@ -113,7 +121,8 @@ class RelayServer(
                 opened.countDown()
                 val input = DataInputStream(BufferedInputStream(pipe.input))
                 while (open) {
-                    val f = FrameIo.read(input) ?: break
+                    // Until it has joined, a device is a stranger: only a small JOIN may come.
+                    val f = FrameIo.read(input, if (session == null) MAX_JOIN_LENGTH else Frame.MAX_LENGTH) ?: break
                     onFrame(this, f)
                 }
             } catch (e: IOException) {
@@ -146,12 +155,12 @@ class RelayServer(
 
     /** Takes a device that came in some other way (Bluetooth): from now on it is like any other. */
     fun serve(pipe: Pipe) {
-        if (!running.get()) {
+        val c = Connection(pipe)
+        val taken = synchronized(lock) { running.get() && open.size < MAX_CONNECTIONS && open.add(c) }
+        if (!taken) {
             pipe.close()
             return
         }
-        val c = Connection(pipe)
-        synchronized(lock) { open.add(c) }
         c.start()
     }
 
@@ -191,6 +200,8 @@ class RelayServer(
                 req.version != PROTOCOL_VERSION -> "this relay speaks version $PROTOCOL_VERSION, not ${req.version}"
                 req.host && existing != null -> "there is already a lagoon called ${req.session}"
                 !req.host && existing == null -> "no lagoon called ${req.session}"
+                // Food ids carry a slot in eight bits: past that, two devices would make the same.
+                !req.host && existing!!.nextSlot > MAX_GUEST_SLOT -> "the lagoon ${req.session} has had too many guests"
                 else -> {
                     val s = existing ?: Session(req.session).also { sessions[req.session] = it }
                     c.slot = if (req.host) 0 else s.nextSlot++
@@ -243,6 +254,16 @@ class RelayServer(
         }
         val all = synchronized(lock) { (sessions.values.flatMap { it.members.values } + open).toSet().also { sessions.clear() } }
         all.forEach { it.close() }
+        watchdog.shutdownNow()
         acceptor?.join(1000)
+    }
+
+    private companion object {
+        /** A JOIN is a session name, a device name and a flag: a few hundred bytes. */
+        const val MAX_JOIN_LENGTH = 16 * 1024
+        const val JOIN_TIMEOUT_MS = 10_000L
+        /** Connections at once, joined or not: a table of devices is a handful. */
+        const val MAX_CONNECTIONS = 64
+        const val MAX_GUEST_SLOT = 255
     }
 }

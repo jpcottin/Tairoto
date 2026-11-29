@@ -77,13 +77,13 @@ object FrameIo {
     }
 
     /** The next frame, or null at the end of the stream. Throws on a stream that makes no sense. */
-    fun read(input: DataInputStream): Frame? {
+    fun read(input: DataInputStream, maxLength: Int = Frame.MAX_LENGTH): Frame? {
         val length = try {
             input.readInt()
         } catch (e: EOFException) {
             return null
         }
-        if (length < Frame.HEADER || length > Frame.MAX_LENGTH) throw IOException("bad frame length $length")
+        if (length < Frame.HEADER || length > maxLength) throw IOException("bad frame length $length")
         val type = input.readUnsignedByte()
         val from = input.readUnsignedShort()
         val to = input.readUnsignedShort()
