@@ -61,7 +61,9 @@ import com.jpcottin.tairoto.world.UndoState
 import com.jpcottin.tairoto.world.Vec2
 import com.jpcottin.tairoto.world.Viewport
 import com.jpcottin.tairoto.world.withPlaces
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -389,6 +391,9 @@ class TankViewModel(
         return s
     }
 
+    /** A scope whose coroutines are children of [job]: cancelling it stops them all. */
+    private fun within(job: Job) = CoroutineScope(viewModelScope.coroutineContext + job)
+
     /**
      * Makes [s] the session the screen shows: [runner] applies what comes in
      * (a loopback, or a shared lagoon's coordinator). Whatever ran for the
@@ -400,8 +405,8 @@ class TankViewModel(
         sessionJob = job
         session = s
         sync.apply(s.scene.value)
-        viewModelScope.launch(job) { runner() }
-        viewModelScope.launch(job) {
+        within(job).launch { runner() }
+        within(job).launch {
             s.scene.collect { sc ->
                 sync.apply(sc)
                 state.update {
@@ -424,13 +429,13 @@ class TankViewModel(
                 refreshSelection()
             }
         }
-        viewModelScope.launch(job) {
+        within(job).launch {
             s.undo.collect { u -> state.update { it.copy(edit = it.edit.copy(undo = u)) } }
         }
         if (persist) {
             // Saved a moment after every change; [saveNow] catches the creatures' places on leaving.
             @OptIn(FlowPreview::class)
-            viewModelScope.launch(job) { s.scene.drop(1).debounce(SAVE_DEBOUNCE_MS).collect { save() } }
+            within(job).launch { s.scene.drop(1).debounce(SAVE_DEBOUNCE_MS).collect { save() } }
         }
     }
 
@@ -444,7 +449,8 @@ class TankViewModel(
         if (!options.persist || role == ShareRole.GUEST) return
         val s = session ?: return
         val scene = s.scene.value.withPlaces(places()).withoutVisitors()
-        viewModelScope.launch(NonCancellable) { lagoonStore.save(scene) }
+        // Not cancelled with the view model: the app may be on its way out.
+        CoroutineScope(viewModelScope.coroutineContext.minusKey(Job) + NonCancellable).launch { lagoonStore.save(scene) }
     }
 
     private suspend fun save() {
@@ -742,23 +748,32 @@ class TankViewModel(
         val screen = screenMm ?: return
         if (shared != null || state.value.share.phase == SharePhase.CONNECTING) return
         setShare { it.copy(phase = SharePhase.CONNECTING, message = null) }
+        userStopped = false
         shareJob = viewModelScope.launch {
             val conn = try {
                 c.host(deviceName, route)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 failShare(e, "Could not share the lagoon")
                 return@launch
             }
-            // The same lagoon, every creature where it swims, now on the network.
-            val scene = s.scene.value.withPlaces(withContext(background) { places() })
-            val random = options.seed?.let { Random(it + 1) } ?: Random.Default
-            val ns = TankSession(scene, conn.link, random)
-            val sh = SharedTank(
-                ns, conn.link, EngineSim(engine, background), clockS,
-                SharedTank.soloLayout(conn.link.self, screen, scene.size), owners = emptyList(), onEvent = ::logEvent,
-            )
-            engine.setFoodSlot(conn.link.self.slot)
-            begin(conn, ns, sh, ShareRole.HOST)
+            // Stopped from here on: the connection made is closed, not left announcing a lagoon.
+            try {
+                // The same lagoon, every creature where it swims, now on the network.
+                val scene = s.scene.value.withPlaces(withContext(background) { places() })
+                val random = options.seed?.let { Random(it + 1) } ?: Random.Default
+                val ns = TankSession(scene, conn.link, random)
+                val sh = SharedTank(
+                    ns, conn.link, EngineSim(engine, background), clockS,
+                    SharedTank.soloLayout(conn.link.self, screen, scene.size), owners = emptyList(), onEvent = ::logEvent,
+                )
+                engine.setFoodSlot(conn.link.self.slot)
+                begin(conn, ns, sh, ShareRole.HOST)
+            } catch (e: CancellationException) {
+                conn.close()
+                throw e
+            }
         }
     }
 
@@ -769,32 +784,48 @@ class TankViewModel(
         val c = connector ?: return
         val screen = screenMm ?: return
         if (shared != null || state.value.share.phase == SharePhase.CONNECTING) return
-        if (!rejoining) stopRejoining()
+        if (!rejoining) {
+            stopRejoining()
+            userStopped = false
+        }
         lastTarget = target
         setShare { it.copy(phase = SharePhase.CONNECTING, message = if (rejoining) it.message else null) }
         shareJob = viewModelScope.launch {
             val conn = try {
                 c.join(deviceName, target)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 failShare(e, "Could not join the lagoon")
                 return@launch
             }
-            val join = SharedTank.requestJoin(conn.link, screen, JOIN_TIMEOUT_MS, brings())
-            if (join == null) {
+            try {
+                joined(conn, screen)
+            } catch (e: CancellationException) {
+                // Stopped while waiting for the lagoon: the connection made is closed, not left half joined.
                 conn.close()
-                failShare(null, "The lagoon did not answer")
-                return@launch
+                throw e
             }
-            saveNow()
-            // This device's own lagoon stops feeding the engine before it is emptied for the shared one.
-            sessionJob?.cancel()
-            sync.reset()
-            val random = options.seed?.let { Random(it + conn.link.self.slot) } ?: Random.Default
-            val ns = TankSession(join.scene, conn.link, random)
-            val sh = SharedTank(ns, conn.link, EngineSim(engine, background), clockS, join.layout, join.owners, onEvent = ::logEvent)
-            engine.setFoodSlot(conn.link.self.slot)
-            begin(conn, ns, sh, ShareRole.GUEST)
         }
+    }
+
+    /** The connection is made: asks the host in, and on its answer joins its lagoon. */
+    private suspend fun joined(conn: ShareConnection, screen: ScreenMm) {
+        val join = SharedTank.requestJoin(conn.link, screen, JOIN_TIMEOUT_MS, brings())
+        if (join == null) {
+            conn.close()
+            failShare(null, "The lagoon did not answer")
+            return
+        }
+        saveNow()
+        // This device's own lagoon stops feeding the engine before it is emptied for the shared one.
+        sessionJob?.cancel()
+        sync.reset()
+        val random = options.seed?.let { Random(it + conn.link.self.slot) } ?: Random.Default
+        val ns = TankSession(join.scene, conn.link, random)
+        val sh = SharedTank(ns, conn.link, EngineSim(engine, background), clockS, join.layout, join.owners, onEvent = ::logEvent)
+        engine.setFoodSlot(conn.link.self.slot)
+        begin(conn, ns, sh, ShareRole.GUEST)
     }
 
     private fun begin(conn: ShareConnection, ns: TankSession, sh: SharedTank, r: ShareRole) {
@@ -807,7 +838,7 @@ class TankViewModel(
         if (options.trace) sh.trace = { line -> netLog(json("trace", "t" to sh.sharedNow(), "self" to sh.self.slot, "m" to line)) }
         attach(ns, persist = options.persist && r == ShareRole.HOST) { sh.run() }
         val job = sessionJob!!
-        viewModelScope.launch(job) {
+        within(job).launch {
             var screens = 0
             sh.layout.collect { layout ->
                 applySharedCamera(layout)
@@ -819,7 +850,7 @@ class TankViewModel(
                 screens = n
             }
         }
-        viewModelScope.launch(job) {
+        within(job).launch {
             sh.status.collect { st ->
                 setShare {
                     it.copy(
@@ -836,7 +867,7 @@ class TankViewModel(
             }
         }
         // Out of touch, nothing changes, so nothing is said: the time is checked on its own.
-        if (r == ShareRole.GUEST) viewModelScope.launch(job) {
+        if (r == ShareRole.GUEST) within(job).launch {
             var lostSince: Double? = null
             while (true) {
                 delay(1_000)
@@ -849,7 +880,7 @@ class TankViewModel(
                 }
             }
         }
-        viewModelScope.launch(job) {
+        within(job).launch {
             conn.ended.collect { reason ->
                 // A guest cannot tell a host that stopped from a link that broke: it tries to rejoin, a while.
                 endShare(
@@ -858,11 +889,11 @@ class TankViewModel(
                 )
             }
         }
-        if (options.arrange && r == ShareRole.HOST) viewModelScope.launch(job) { sh.setArranging(true) }
-        viewModelScope.launch(job) { watchIdle() }
+        if (options.arrange && r == ShareRole.HOST) within(job).launch { sh.setArranging(true) }
+        within(job).launch { watchIdle() }
         netLog(json("share", "role" to r.name.lowercase(), "self" to sh.self.slot, "name" to sh.self.name, "t" to sh.sharedNow()))
         // Who is in the lagoon as it starts here, so a log can account for every one of them.
-        netLog(json("scene", "self" to sh.self.slot, "ids" to ns.scene.value.creatures.joinToString(",", "[", "]") { it.id.raw.toString() }))
+        netLog(json("scene", "self" to sh.self.slot, "ids" to RawJson(ns.scene.value.creatures.joinToString(",", "[", "]") { it.id.raw.toString() })))
     }
 
     /** The screens on the table; two devices of the same name (two of one model) are told apart by number. */
@@ -993,6 +1024,7 @@ class TankViewModel(
 
     /** Stops sharing: a guest goes back to its own lagoon, a host keeps its lagoon with every creature in it. */
     fun stopSharing() {
+        userStopped = true
         stopRejoining()
         if (shared == null) {
             shareJob?.cancel()
@@ -1008,7 +1040,9 @@ class TankViewModel(
      * instead, handing them over (a host ends the lagoon for everyone).
      */
     fun onBackground() {
-        if (shared != null) stopSharing()
+        // Also a share still connecting, or a guest trying to rejoin: either would finish unseen.
+        val busy = state.value.share.phase == SharePhase.CONNECTING || rejoinJob?.isActive == true
+        if (shared != null || busy) stopSharing()
     }
 
     private fun endShare(message: String, rejoin: Boolean = false) {
@@ -1016,7 +1050,8 @@ class TankViewModel(
         val host = state.value.share.hostName
         viewModelScope.launch {
             finish(graceful = false, message = message)
-            if (rejoin) startRejoining(host)
+            // Not if Stop was tapped meanwhile: rejoining then would go against the user's choice.
+            if (rejoin && !userStopped) startRejoining(host)
         }
     }
 
@@ -1024,6 +1059,8 @@ class TankViewModel(
 
     /** The lagoon this device last joined, to try again if the link breaks. */
     private var lastTarget: JoinTarget? = null
+    /** Stop was tapped since the last share or join began: nothing tries again by itself. */
+    private var userStopped = false
     private var rejoinJob: Job? = null
 
     /**
@@ -1066,6 +1103,9 @@ class TankViewModel(
         connection = null
         role = null
         sessionJob?.cancel()
+        // A guest's session is the host's lagoon: dropped at once, so nothing saves it as this
+        // device's own while the goodbye goes out (the app may go to the background meanwhile).
+        if (r == ShareRole.GUEST) session = null
         if (graceful) {
             runCatching { sh.leave() }
             delay(GOODBYE_MS) // the goodbye goes out before the connection closes
@@ -1158,11 +1198,11 @@ class TankViewModel(
         netLog(
             json(
                 "view", "self" to sh.self.slot, "t" to sh.sharedNow(),
-                "rect" to "[${rect.x},${rect.y},${rect.w},${rect.h}]", "turns" to place.turns,
-                "center" to "[${cam.center.x},${cam.center.y}]", "origin" to "[${cam.origin.x},${cam.origin.y}]",
-                "pxPerMm" to cam.pxPerMm(vp), "vp" to "[${vp.widthPx},${vp.heightPx}]",
-                "tank" to (scene?.size?.let { "[${it.widthMm},${it.heightMm},${it.depthMm}]" } ?: "[]"),
-                "decor" to (scene?.decor?.joinToString(",", "[", "]") { "[${it.id.raw},\"${it.kindId}\",${it.at.x},${it.at.y},${it.angle}]" } ?: "[]"),
+                "rect" to RawJson("[${rect.x},${rect.y},${rect.w},${rect.h}]"), "turns" to place.turns,
+                "center" to RawJson("[${cam.center.x},${cam.center.y}]"), "origin" to RawJson("[${cam.origin.x},${cam.origin.y}]"),
+                "pxPerMm" to cam.pxPerMm(vp), "vp" to RawJson("[${vp.widthPx},${vp.heightPx}]"),
+                "tank" to RawJson(scene?.size?.let { "[${it.widthMm},${it.heightMm},${it.depthMm}]" } ?: "[]"),
+                "decor" to RawJson(scene?.decor?.joinToString(",", "[", "]") { "[${it.id.raw},\"${it.kindId}\",${it.at.x},${it.at.y},${it.angle}]" } ?: "[]"),
             ),
         )
     }
@@ -1233,7 +1273,7 @@ class TankViewModel(
         val t = sh.sharedNow()
         viewModelScope.launch {
             val drawn = withContext(background) { engine.describeDecor() }
-            netLog(json("floor", "t" to t, "self" to sh.self.slot, "scene" to synced, "engine" to drawn))
+            netLog(json("floor", "t" to t, "self" to sh.self.slot, "scene" to RawJson(synced), "engine" to RawJson(drawn)))
         }
         val l = sh.ledger
         netLog(
@@ -1248,12 +1288,26 @@ class TankViewModel(
         )
     }
 
+    /** Already JSON (an array of numbers built here): written as it is, not as a string. */
+    @JvmInline private value class RawJson(val text: String)
+
     private fun json(event: String, vararg fields: Pair<String, Any>): String = buildString {
         append("{\"ev\":\"").append(event).append('"')
         for ((k, v) in fields) {
             append(",\"").append(k).append("\":")
             when (v) {
-                is String -> if (v.startsWith("[")) append(v) else append('"').append(v.replace("\\", "\\\\").replace("\"", "\\\"")).append('"')
+                is RawJson -> append(v.text)
+                is String -> {
+                    // Every string a string: a device named "[Kitchen]" must not be taken for an array.
+                    append('"')
+                    for (ch in v) when {
+                        ch == '"' -> append("\\\"")
+                        ch == '\\' -> append("\\\\")
+                        ch < ' ' -> append(String.format(Locale.US, "\\u%04x", ch.code))
+                        else -> append(ch)
+                    }
+                    append('"')
+                }
                 is Double -> append(String.format(Locale.US, "%.4f", v))
                 is Float -> append(String.format(Locale.US, "%.4f", v))
                 else -> append(v)
