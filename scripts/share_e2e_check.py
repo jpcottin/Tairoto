@@ -68,7 +68,16 @@ def main(out_dir, serials):
 
     # ---- exactly once, the whole time
     scene = next((e for e in logs[host] if e["ev"] == "scene"), None)
-    ids = set(scene["ids"]) if scene else set()
+    check(scene is not None, "the host logged its scene")
+    if scene is None:
+        print("FAIL")
+        return 1
+    ids = set(scene["ids"])
+    # How far each device's shared clock may be off: half its longest round trip to the host (s).
+    clock_err = {}
+    for s, st in statuses.items():
+        rtts = [e.get("rtt", -1) for e in st if e.get("rtt", -1) > 0]
+        clock_err[slot.get(s)] = min(1.0, max(rtts) / 2000.0) if rtts else 0.0
     # The logs are read one device after another while the lagoon swims on: each is cut where
     # the first one read ends, so none has news the others' logs could not have had yet.
     log_end = min(max(e["t"] for e in ev if "t" in e) for ev in logs.values() if any("t" in e for e in ev))
@@ -77,7 +86,14 @@ def main(out_dir, serials):
         if s not in slot:
             continue
         open_at = {}
-        if s == host:
+        # What each device simulates from the start: listed in its own scene line ("mine"), or, in
+        # logs from before that was written, the host's whole lagoon.
+        own = next((e for e in ev if e["ev"] == "scene"), None)
+        if own is not None and "mine" in own:
+            for cid in own["mine"]:
+                open_at[cid] = float("-inf")
+                ids.add(cid)
+        elif s == host:
             for cid in ids:
                 open_at[cid] = float("-inf")
         for e in sorted((e for e in ev if e["ev"] in ("took", "released") and e["t"] <= log_end), key=lambda e: e["t"]):
@@ -112,7 +128,9 @@ def main(out_dir, serials):
     for cid in sorted(ids):
         ivs = sorted(intervals.get(cid, []))
         for a, b in zip(ivs, ivs[1:]):
-            if b[0] < a[1] - TOLERANCE_S:
+            # Each stretch is stamped on its own device's estimate of the shared clock.
+            tolerance = TOLERANCE_S + clock_err.get(a[2], 0.0) + clock_err.get(b[2], 0.0)
+            if b[0] < a[1] - tolerance:
                 overlaps.append((cid, a, b))
             elif a[2] == b[2]:
                 # The same device stopped and started again: out of touch with the host for a

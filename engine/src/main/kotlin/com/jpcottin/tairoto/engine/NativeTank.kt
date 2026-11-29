@@ -58,32 +58,61 @@ data class CreatureState(val id: EntityId, val x: Float, val y: Float, val z: Fl
  * [setSurface] blocks until the window is attached or released.
  */
 class NativeTank : TankEngine {
-    private var handle: Long = nativeCreate()
+    @Volatile private var handle: Long = nativeCreate()
 
-    private fun h(): Long {
-        check(handle != 0L) { "the tank was closed" }
-        return handle
+    /**
+     * Every call holds the read lock while it is in native code; [close] takes
+     * the write lock, so it waits for calls already in flight (a stats poll, an
+     * exchange) instead of freeing the engine under them.
+     */
+    private val alive = java.util.concurrent.locks.ReentrantReadWriteLock()
+
+    /** Runs [block] with the native handle; after [close], throws. */
+    private inline fun <T> call(block: (Long) -> T): T {
+        val r = alive.readLock()
+        r.lock()
+        try {
+            val h = handle
+            check(h != 0L) { "the tank was closed" }
+            return block(h)
+        } finally {
+            r.unlock()
+        }
     }
 
-    override fun setSurface(surface: Surface?) = nativeSetSurface(h(), surface)
+    /** Like [call], but after [close] it does nothing: a late command to a tank that is gone. */
+    private inline fun command(block: (Long) -> Unit) {
+        val r = alive.readLock()
+        r.lock()
+        try {
+            val h = handle
+            if (h != 0L) block(h)
+        } finally {
+            r.unlock()
+        }
+    }
 
-    override fun setTank(size: TankSize) = nativeSetTank(h(), size.widthMm, size.heightMm, size.depthMm)
+    override fun setSurface(surface: Surface?) = command { nativeSetSurface(it, surface) }
+
+    override fun setTank(size: TankSize) = command { nativeSetTank(it, size.widthMm, size.heightMm, size.depthMm) }
 
     override fun setCamera(camera: Camera, viewport: Viewport) = setCamera(camera, viewport, DepthProjection.DEFAULT)
 
     fun setCamera(camera: Camera, viewport: Viewport, projection: DepthProjection) {
         val o = camera.origin
-        nativeSetCamera(
-            h(), camera.center.x, camera.center.y, camera.pxPerMm(viewport), projection.cameraHeightMm,
-            o.x, o.y, viewport.widthPx, viewport.heightPx, camera.turns,
-        )
+        command { h ->
+            nativeSetCamera(
+                h, camera.center.x, camera.center.y, camera.pxPerMm(viewport), projection.cameraHeightMm,
+                o.x, o.y, viewport.widthPx, viewport.heightPx, camera.turns,
+            )
+        }
     }
 
-    override fun setQuality(tier: QualityTier) = nativeSetQuality(h(), tier.nativeId)
+    override fun setQuality(tier: QualityTier) = command { nativeSetQuality(it, tier.nativeId) }
 
-    override fun setDeterministic(on: Boolean, seed: Long) = nativeSetDeterministic(h(), on, seed)
+    override fun setDeterministic(on: Boolean, seed: Long) = command { nativeSetDeterministic(it, on, seed) }
 
-    override fun setPaused(paused: Boolean) = nativeSetPaused(h(), paused)
+    override fun setPaused(paused: Boolean) = command { nativeSetPaused(it, paused) }
 
     private val skinLayers = SkinLayers()
 
@@ -93,66 +122,73 @@ class NativeTank : TankEngine {
         if (skin != null) {
             val placed = skinLayers.place(skin.id)
             val px = if (placed?.second == true) skin.pixels() else null
+            // A damaged drawing gives its layer back: otherwise the next fish with it would wear
+            // whatever drawing that layer last held.
+            if (placed != null && placed.second && px == null) skinLayers.forget(skin.id)
             if (placed != null && (!placed.second || px != null)) {
-                if (px != null) nativeSetSkin(h(), placed.first, px)
+                if (px != null) command { nativeSetSkin(it, placed.first, px) }
                 layer = placed.first
                 skinLayers.wear(creature.id.raw, layer)
             }
         }
-        nativeSpawn(
-            h(), creature.id.raw, species.visualId, species.locomotion.nativeId, species.nativeParams(),
-            creature.lengthMm, creature.seed, creature.spawnAt.x, creature.spawnAt.y, creature.spawnDepthMm, ghost, layer,
-        )
+        command { h ->
+            nativeSpawn(
+                h, creature.id.raw, species.visualId, species.locomotion.nativeId, species.nativeParams(),
+                creature.lengthMm, creature.seed, creature.spawnAt.x, creature.spawnAt.y, creature.spawnDepthMm, ghost, layer,
+            )
+        }
     }
 
-    override fun setFoodSlot(slot: Int) = nativeSetFoodSlot(h(), slot)
+    override fun setFoodSlot(slot: Int) = command { nativeSetFoodSlot(it, slot) }
 
     override fun exchange(input: SimInput): SimOutput {
         val p = NetPacking.pack(input)
-        val r = nativeExchange(h(), p.header, p.longs, p.floats)
+        val r = call { nativeExchange(it, p.header, p.longs, p.floats) }
         return NetPacking.unpack(input, r[0] as IntArray, r[1] as LongArray, r[2] as FloatArray, r[3] as DoubleArray)
     }
 
     override fun remove(id: EntityId) {
         skinLayers.unwear(id.raw)
-        nativeRemove(h(), id.raw)
+        command { nativeRemove(it, id.raw) }
     }
 
     override fun clear() {
         skinLayers.clearWearers()
-        nativeClear(h())
+        command { nativeClear(it) }
     }
 
-    override fun placeDecor(decor: DecorSpec, kind: DecorKind) = nativePlaceDecor(
-        h(), decor.id.raw, kind.nativeId, decor.seed, decor.at.x, decor.at.y, decor.angle,
-        kind.radiusFor(decor), kind.heightFor(decor),
-    )
+    override fun placeDecor(decor: DecorSpec, kind: DecorKind) = command {
+        nativePlaceDecor(
+            it, decor.id.raw, kind.nativeId, decor.seed, decor.at.x, decor.at.y, decor.angle,
+            kind.radiusFor(decor), kind.heightFor(decor),
+        )
+    }
 
-    override fun moveDecor(decor: DecorSpec) = nativeMoveDecor(h(), decor.id.raw, decor.at.x, decor.at.y, decor.angle)
+    override fun moveDecor(decor: DecorSpec) = command { nativeMoveDecor(it, decor.id.raw, decor.at.x, decor.at.y, decor.angle) }
 
-    override fun removeDecor(id: EntityId) = nativeRemoveDecor(h(), id.raw)
+    override fun removeDecor(id: EntityId) = command { nativeRemoveDecor(it, id.raw) }
 
     /** A tap on the glass at a point of the water surface (mm). */
-    override fun tap(at: Vec2) = nativeTap(h(), at.x, at.y)
+    override fun tap(at: Vec2) = command { nativeTap(it, at.x, at.y) }
 
-    override fun dropFood(at: Vec2, kind: FoodKind, count: Int) = nativeDropFood(h(), at.x, at.y, kind.nativeId, count)
+    override fun dropFood(at: Vec2, kind: FoodKind, count: Int) = command { nativeDropFood(it, at.x, at.y, kind.nativeId, count) }
 
-    fun setTilt(x: Float, y: Float) = nativeSetTilt(h(), x, y)
+    fun setTilt(x: Float, y: Float) = command { nativeSetTilt(it, x, y) }
 
-    override fun setSound(volume: Float) = nativeSetSound(h(), volume.coerceIn(0f, 1f))
+    override fun setSound(volume: Float) = command { nativeSetSound(it, volume.coerceIn(0f, 1f)) }
 
-    override fun setDaylight(daylight: Daylight) = nativeSetDaylight(h(), daylight.light, daylight.warmth)
+    override fun setDaylight(daylight: Daylight) = command { nativeSetDaylight(it, daylight.light, daylight.warmth) }
 
-    override fun setMaxFps(fps: Int) = nativeSetMaxFps(h(), fps.coerceAtLeast(0))
+    override fun setMaxFps(fps: Int) = command { nativeSetMaxFps(it, fps.coerceAtLeast(0)) }
 
     /** Runs the simulation for [seconds] without drawing. For tests. */
-    fun stepForTest(seconds: Float) = nativeStepForTest(h(), seconds)
+    fun stepForTest(seconds: Float) = command { nativeStepForTest(it, seconds) }
 
-    override fun gpuName(): String = nativeGpuName(h())
+    override fun gpuName(): String = call { nativeGpuName(it) }
 
     override fun stats(): EngineStats {
         val v = FloatArray(STATS_SIZE)
-        nativeStats(h(), v)
+        call { nativeStats(it, v) }
         return EngineStats(
             fps = v[0],
             workMs = v[1],
@@ -176,7 +212,7 @@ class NativeTank : TankEngine {
     }
 
     override fun describeDecor(): String {
-        val v = nativeDecor(h())
+        val v = call { nativeDecor(it) }
         return (0 until v.size / 4).joinToString(",", "[", "]") { i ->
             val b = i * 4
             "[${v[b].toLong()},${v[b + 1].toInt()},${v[b + 2].toFloat()},${v[b + 3].toFloat()}]"
@@ -184,7 +220,7 @@ class NativeTank : TankEngine {
     }
 
     override fun snapshot(): List<CreatureState> {
-        val raw = nativeSnapshot(h())
+        val raw = call { nativeSnapshot(it) }
         return List(raw.size / SNAPSHOT_STRIDE) { i ->
             val b = i * SNAPSHOT_STRIDE
             fun f(k: Int) = Float.fromBits(raw[b + k].toInt())
@@ -193,9 +229,14 @@ class NativeTank : TankEngine {
     }
 
     override fun close() {
-        if (handle != 0L) {
-            nativeDestroy(handle)
+        val w = alive.writeLock()
+        w.lock()
+        try {
+            val h = handle
             handle = 0L
+            if (h != 0L) nativeDestroy(h)
+        } finally {
+            w.unlock()
         }
     }
 

@@ -28,6 +28,9 @@ class FakeShareConnector(private val net: FakeNetwork) : ShareConnector {
     var failure: IOException? = null
     val routes = mutableListOf<ShareRoute>()
     val targets = mutableListOf<JoinTarget>()
+    /** Connections closed so far. */
+    var closes = 0
+        private set
 
     fun announce(vararg lagoons: NearbyLagoon) {
         found.value = lagoons.toList()
@@ -53,7 +56,10 @@ class FakeShareConnector(private val net: FakeNetwork) : ShareConnector {
         } else {
             emptyFlow()
         }
-        override fun close() = net.drop(l)
+        override fun close() {
+            closes++
+            net.drop(l)
+        }
     }
 
     override fun discover() {

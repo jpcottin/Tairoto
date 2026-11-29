@@ -73,9 +73,6 @@ class MainActivity : ComponentActivity() {
      */
     private fun bezelMm(): Float = if (isEmulator()) 0f else ScreenMm.PHONE_BEZEL_MM
 
-    private fun isEmulator(): Boolean =
-        Build.HARDWARE in setOf("ranchu", "goldfish") || Build.PRODUCT.startsWith("sdk_") || Build.FINGERPRINT.startsWith("generic")
-
     /**
      * Leaving the app (or turning the screen off): the lagoon is saved with
      * everyone where they are, and a shared lagoon is left (nothing swims
@@ -96,7 +93,9 @@ private class AndroidSignals(private val context: Context) : DeviceSignals {
     override fun nowMs(): Long = SystemClock.uptimeMillis()
     override val thermalIsSimulated: Boolean = isEmulator()
 
-    private fun isEmulator(): Boolean =
-        Build.HARDWARE in setOf("ranchu", "goldfish", "cutf_cvm") ||
-            Build.PRODUCT.startsWith("sdk_") || (Build.FINGERPRINT.contains("generic") && Build.MODEL.contains("sdk"))
 }
+
+/** An emulator or a virtual device (Cuttlefish): no frame around the screen, and thermals made up. */
+private fun isEmulator(): Boolean =
+    Build.HARDWARE in setOf("ranchu", "goldfish", "cutf_cvm") ||
+        Build.PRODUCT.startsWith("sdk_") || (Build.FINGERPRINT.contains("generic") && Build.MODEL.contains("sdk"))

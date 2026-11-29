@@ -171,8 +171,9 @@ object PageScanner {
         val start = if (hollow >= 0) hollow else {
             // No hollow square seen (blurred): the page's long side runs from the top left.
             val pts = four.map { Vec2(it.cx, it.cy) }
-            val firstLong = (pts[1] - pts[0]).length >= (pts[2] - pts[1]).length
             val tl = pts.indices.minBy { pts[it].x + pts[it].y }
+            // Measured from that corner: is the side leaving it the long one (the page's top)?
+            val firstLong = (pts[(tl + 1) % 4] - pts[tl]).length >= (pts[(tl + 2) % 4] - pts[(tl + 1) % 4]).length
             if (firstLong) tl else (tl + 3) % 4
         }
         val s = scale.toFloat()

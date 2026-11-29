@@ -1,5 +1,7 @@
 package com.jpcottin.tairoto.ui.tank
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -295,8 +297,15 @@ fun SpeciesCard(species: Species, inTank: Int, enabled: Boolean, onRelease: () -
                     color = Ocean.Mist,
                     modifier = Modifier.weight(1f).testTag(SheetTags.count(species.id)),
                 )
-                FilledTonalButton(onClick = onRelease, enabled = enabled, modifier = Modifier.testTag(SheetTags.release(species.id))) {
-                    Text(if (species.addBatch == 1) "Release one" else "Release ${species.addBatch}")
+                val label = if (species.addBatch == 1) "Release one" else "Release ${species.addBatch}"
+                // Said with the species: a screen reader would otherwise hear the same button on every card.
+                val said = "$label ${species.tahitianName ?: species.commonName}"
+                FilledTonalButton(
+                    onClick = onRelease,
+                    enabled = enabled,
+                    modifier = Modifier.testTag(SheetTags.release(species.id)).semantics { contentDescription = said },
+                ) {
+                    Text(label)
                 }
             }
         }

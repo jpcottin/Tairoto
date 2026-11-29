@@ -31,7 +31,7 @@ private:
     Vec2 gyre(Vec2 p) const;
     int nx_ = 0, ny_ = 0;
     float width_ = 0, height_ = 0;
-    float time_ = 0;
+    double time_ = 0;
     std::vector<Vec2> v_, tmp_;
 };
 

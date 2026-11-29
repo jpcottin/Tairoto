@@ -21,14 +21,14 @@ namespace dt {
 
 struct Ripple {
     Vec2 at;
-    float start = -100;
+    double start = -100;
     float amplitude = 0;
 };
 
 struct FrameInput {
     CameraParams camera;
     Tank tank;
-    float time = 0;
+    double time = 0;
     Quality quality = Quality::High;
     const Mesh* mesh = nullptr;
     const Ripple* ripples = nullptr;  // kMaxRipples of them
@@ -166,6 +166,8 @@ private:
 
     VkCommandPool cmdPool_ = VK_NULL_HANDLE;
     static constexpr int kFramesInFlight = 2;
+    /** Shader time is given from a base that moves on by this much (s): about 4.5 hours. */
+    static constexpr double kShaderTimeWrapS = 16384.0;
     PerFrame frames_[kFramesInFlight];
     uint32_t vertexCap_ = 0, indexCap_ = 0;
     uint32_t frame_ = 0;

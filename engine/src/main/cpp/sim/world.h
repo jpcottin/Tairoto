@@ -51,6 +51,8 @@ class World {
 public:
     static constexpr float kStep = 1.0f / 120.0f;
     static constexpr int kMaxSubsteps = 12;
+    /** Creature and decoration ages only drive animation; they wrap at this, keeping a float precise. */
+    static constexpr float kAgeWrapS = 4096.0f;
 
     void setTank(const Tank& t);
     const Tank& tank() const { return tank_; }
@@ -71,7 +73,8 @@ public:
     const std::vector<Creature>& creatures() const { return creatures_; }
     std::vector<Creature>& creaturesForTest() { return creatures_; }
     const Creature* find(int64_t id) const;
-    float time() const { return time_; }
+    /** Seconds simulated. A double: as a float it would stop advancing after a few days of a wallpaper. */
+    double time() const { return time_; }
     int count(Visual v) const;
 
     /** Where a school of this look is heading at time t: a slow loop over the tank. */
@@ -227,7 +230,7 @@ private:
     std::vector<Creature> creatures_;
     SpatialGrid grid_;
     Rng rng_{1};
-    float time_ = 0;
+    double time_ = 0;
     float accumulator_ = 0;
 
     std::vector<Food> food_;

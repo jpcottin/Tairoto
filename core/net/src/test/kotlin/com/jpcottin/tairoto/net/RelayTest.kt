@@ -233,4 +233,23 @@ class RelayTest {
         val squeezed = bytesFor(compress = true, session = "squeezed")
         assertTrue("plain $plain, compressed $squeezed", squeezed * 3 < plain)
     }
+
+    @Test fun `a stranger announcing a huge frame before joining is let go at once`() = runBlocking {
+        Socket("127.0.0.1", relay.port).use { s ->
+            val out = java.io.DataOutputStream(s.getOutputStream())
+            out.writeInt(Frame.MAX_LENGTH) // 8 MB, never sent: it must not be waited for or allocated
+            out.flush()
+            s.soTimeout = 3_000
+            assertEquals(-1, s.getInputStream().read())
+        }
+    }
+
+    @Test fun `a connection that never says who it is is let go`() = runBlocking {
+        RelayServer(port = 0, joinTimeoutMs = 300).use { quick ->
+            Socket("127.0.0.1", quick.port).use { s ->
+                s.soTimeout = 3_000
+                assertEquals(-1, s.getInputStream().read())
+            }
+        }
+    }
 }

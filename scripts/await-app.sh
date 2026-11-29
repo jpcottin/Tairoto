@@ -30,6 +30,7 @@ await_app() {
         sleep 1
     done
     echo "  $s: the app never had the screen to itself in ${limit}s ($focus)" >&2
+    return 1
 }
 
 # The middle of the dialog's Wait button, as "x y", from the screen's layout.

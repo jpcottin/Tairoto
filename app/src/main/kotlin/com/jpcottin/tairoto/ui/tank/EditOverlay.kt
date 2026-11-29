@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -207,19 +208,10 @@ private fun ToolChip(label: String, on: Boolean, tag: String, onClick: () -> Uni
     }
 }
 
+/** The edit bar's round buttons: the lagoon's own, which can also be disabled. */
 @Composable
-private fun GlassAction(onClick: () -> Unit, label: String, tag: String, enabled: Boolean = true, icon: @Composable () -> Unit) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        color = Ocean.Glass,
-        border = GlassBorder,
-        shape = CircleShape,
-        modifier = Modifier.size(48.dp).alpha(if (enabled) 1f else 0.4f).testTag(tag).semantics { contentDescription = label },
-    ) {
-        Box(contentAlignment = Alignment.Center) { icon() }
-    }
-}
+private fun GlassAction(onClick: () -> Unit, label: String, tag: String, enabled: Boolean = true, icon: @Composable () -> Unit) =
+    GlassIconButton(onClick, label, tag, enabled, icon)
 
 /** A dashed ring that slowly turns round the selected decoration. */
 @Composable
@@ -250,7 +242,9 @@ fun NetSweepEffect(sweep: NetSweep?, modifier: Modifier = Modifier) {
     if (sweep == null) return
     val t = remember(sweep.seq) { Animatable(0f) }
     LaunchedEffect(sweep.seq) { t.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
-    if (t.value >= 1f) return
+    // Only whether it has finished is read here; how far it has got, only while drawing.
+    val done by remember(sweep.seq) { derivedStateOf { t.value >= 1f } }
+    if (done) return
     Box(modifier.fillMaxSize().clipToBounds()) {
         Canvas(Modifier.fillMaxSize()) {
             val p = t.value

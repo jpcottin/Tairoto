@@ -27,7 +27,7 @@ struct Food {
 
     // Food another device owns: shown and smelled here, eaten by asking it.
     bool remote = false;
-    float seen = 0;        // world time of its owner's last word
+    double seen = 0;       // world time of its owner's last word
     Vec3 netPos;           // where the owner says it is, dead-reckoned forward
 
     /** Radius on the table plane, in mm, from the mass. */

@@ -28,6 +28,8 @@ object DayCycle {
 
     /** The light at [hours] past midnight, local time (0 until 24; outside, wrapped). */
     fun at(hours: Float): Daylight {
+        // A clock that makes no sense (NaN, infinite) shows the day rather than failing.
+        if (!hours.isFinite()) return Daylight.NOON
         val h = ((hours % 24f) + 24f) % 24f
         val rise = ramp(h, SUNRISE - TWILIGHT_H * 0.5f, SUNRISE + TWILIGHT_H * 0.5f)
         val set = 1f - ramp(h, SUNSET - TWILIGHT_H * 0.5f, SUNSET + TWILIGHT_H * 0.5f)

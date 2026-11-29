@@ -9,7 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
@@ -47,6 +47,7 @@ import com.jpcottin.tairoto.ui.share.ShareActions
 import com.jpcottin.tairoto.ui.share.ShareSheet
 import com.jpcottin.tairoto.ui.share.rememberLocalNetworkAccess
 import com.jpcottin.tairoto.ui.settings.SettingsUi
+import com.jpcottin.tairoto.ui.tank.DrawPhase
 import com.jpcottin.tairoto.ui.tank.SpeciesPicker
 import com.jpcottin.tairoto.ui.tank.TankScreen
 import com.jpcottin.tairoto.ui.tank.TankUiState
@@ -121,6 +122,8 @@ fun TairotoNavigation(vm: TankViewModel) {
     BackHandler(enabled = backStack.size > 1) { backStack.removeLastOrNull() }
     // Back while arranging (with nothing open) finishes arranging.
     BackHandler(enabled = backStack.size == 1 && state.edit.active) { vm.setEditing(false) }
+    // Lining the screens up: back ends it, for every device, rather than leaving the app mid-way.
+    BackHandler(enabled = backStack.size == 1 && state.share.arranging) { vm.setArranging(false) }
 
     // The lagoon is immersive unless the settings take the whole screen.
     Immersive(!(backStack.lastOrNull() == SettingsKey && !twoPane))
@@ -177,7 +180,9 @@ fun TairotoNavigation(vm: TankViewModel) {
             }
             entry<DrawKey>(metadata = SupportingPaneSceneStrategy.supportingPane() + BottomSheetSceneStrategy.bottomSheet()) {
                 DisposableEffect(Unit) { onDispose { vm.closeDrawing() } }
-                val actions = rememberDrawActions(vm, onReleased = { if (!twoPane) close(DrawKey) })
+                val actions = rememberDrawActions(vm)
+                // Closed once the fish is in the lagoon, not on the tap: a full lagoon says so here.
+                LaunchedEffect(state.draw.phase) { if (state.draw.phase == DrawPhase.RELEASED && !twoPane) close(DrawKey) }
                 DrawSheet(state.draw, actions, onClose = if (twoPane) ({ close(DrawKey) }) else null)
             }
             entry<SettingsKey>(metadata = SupportingPaneSceneStrategy.supportingPane()) {
@@ -245,7 +250,7 @@ private fun Picker(vm: TankViewModel, state: TankUiState, twoPane: Boolean, star
  * writing into the app's cache, the photo picker, and the view model.
  */
 @Composable
-private fun rememberDrawActions(vm: TankViewModel, onReleased: () -> Unit): DrawActions {
+private fun rememberDrawActions(vm: TankViewModel): DrawActions {
     val context = LocalContext.current
     val photo = rememberSaveable { mutableStateOf<String?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
@@ -255,7 +260,6 @@ private fun rememberDrawActions(vm: TankViewModel, onReleased: () -> Unit): Draw
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) vm.scanDrawing { PhotoReader.read(context.contentResolver, uri) }
     }
-    val released by rememberUpdatedState(onReleased)
     return remember(vm, context) {
         object : DrawActions {
             override fun print() = TemplatePrint.print(context)
@@ -270,10 +274,7 @@ private fun rememberDrawActions(vm: TankViewModel, onReleased: () -> Unit): Draw
                 }
             }
             override fun choosePhoto() = picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-            override fun release() {
-                vm.releaseDrawing()
-                released()
-            }
+            override fun release() = vm.releaseDrawing()
             override fun again() = vm.dismissDrawing()
         }
     }
