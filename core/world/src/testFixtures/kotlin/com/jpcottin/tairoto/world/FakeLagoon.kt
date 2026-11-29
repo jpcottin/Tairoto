@@ -223,7 +223,7 @@ class FakeSim(
 }
 
 /** One device of a lagoon under test. */
-class Device(val link: Link, val sim: FakeSim, val clockOffsetS: Double) {
+class Device(val link: Link, val sim: FakeSim, var clockOffsetS: Double) {
     var session: TankSession? = null
     var shared: SharedTank? = null
     val events = ArrayList<ShareEvent>()
