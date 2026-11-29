@@ -15,6 +15,9 @@ class SharedTankTest {
     private val phone = ScreenMm(68f, 150f)
     private val fold = ScreenMm(118f, 150f)
 
+    /** Bytes a second each way on a guest's link in the narrow-link tests: Bluetooth between emulators, before compression. */
+    private val NARROW = 40_000L
+
     private fun chromis(n: Int, seed: Int = 4): (TankSize) -> TankScene = { size ->
         TankScene(size, Population.release(SpeciesCatalog.GreenChromis, n, size, EntityIdAllocator(0), Random(seed)).map {
             // Spread out over the whole table, not schooled in one spot.
@@ -247,6 +250,97 @@ class SharedTankTest {
         assertEquals(total.eaten, credited, 0.5)
         assertTrue("bites across screens", lagoon.devices.any { d -> d.sim.exchanges > 0 } && lagoon.net!!.sent > 0)
         lagoon.assertNeverTwice()
+    }
+
+    @Test fun `a device joining again after its link broke is let go at once, and brings all its own back`() = runTest(timeout = 2.minutes) {
+        val own = Visitors(Population.release(SpeciesCatalog.GreenChromis, 10, TankSize(60f, 140f, TankSize.DEFAULT_DEPTH_MM), EntityIdAllocator(1), Random(5)))
+        val net = FakeNetwork(backgroundScope, { testScheduler.currentTime }, 15, 10)
+        // A lagoon all but full: the device's ten fill it.
+        val lagoon = FakeLagoon(backgroundScope, { testScheduler.currentTime }, net, listOf(phone, phone), chromis(150), brings = { i -> own.takeIf { i == 1 } })
+        lagoon.start()
+        advanceTimeBy(3_000)
+        val host = lagoon.devices[0]
+        assertEquals(TankScene.MAX_CREATURES, host.session!!.scene.value.creatures.size)
+        val old = lagoon.devices[1].link.self
+        lagoon.rejoin(1, own)
+        advanceTimeBy(300)
+        // Let go at once, not after lostS: its creatures taken over, what it brought gone home...
+        assertTrue("let go", host.events.any { it is ShareEvent.DeviceLost && it.device == old })
+        val again = lagoon.devices[1].link.self
+        // ...to come back with it, all ten.
+        val scene = host.session!!.scene.value.creatures
+        assertEquals(10, scene.count { it.home == again.slot })
+        assertEquals(0, scene.count { it.home == old.slot })
+        assertEquals(TankScene.MAX_CREATURES, scene.size)
+        advanceTimeBy(5_000)
+        lagoon.devices.forEach { it.sim.frozen = true }
+        advanceTimeBy(1_500)
+        lagoon.assertNeverTwice()
+        lagoon.assertEachSimulatedOnce()
+    }
+
+    @Test fun `a key the host never gave lets nobody go`() = runTest {
+        val lagoon = lagoon(listOf(phone, phone), chromis(10))
+        lagoon.start()
+        advanceTimeBy(2_000)
+        val stranger = lagoon.net!!.join("stranger")
+        val guessed = lagoon.devices[1].joinKey + 1
+        assertTrue(SharedTank.requestJoin(stranger, phone, 5_000, was = guessed) != null)
+        advanceTimeBy(1_000)
+        assertTrue(lagoon.devices[0].events.none { it is ShareEvent.DeviceLost })
+        assertEquals(3, lagoon.devices[0].shared!!.layout.value.placements.size)
+    }
+
+    @Test fun `every device slows down while a link is slow, and speeds up again after`() = runTest(timeout = 2.minutes) {
+        val net = FakeNetwork(backgroundScope, { testScheduler.currentTime }, latencyMs = 15, jitterMs = 5)
+        val lagoon = FakeLagoon(backgroundScope, { testScheduler.currentTime }, net, listOf(phone, phone, phone), chromis(20))
+        lagoon.start()
+        advanceTimeBy(5_000)
+        assertEquals("full speed on a quick network", listOf(1, 1, 1), lagoon.devices.map { it.shared!!.pace })
+        // Pings now take 500 ms to come back (well within a lease).
+        net.latencyMs = 250
+        advanceTimeBy(5_000)
+        assertTrue("slowed down: ${lagoon.devices.map { it.shared!!.pace }}", lagoon.devices.all { it.shared!!.pace > 1 })
+        net.latencyMs = 15
+        advanceTimeBy(15_000)
+        assertEquals("back to full speed", listOf(1, 1, 1), lagoon.devices.map { it.shared!!.pace })
+        val lost = lagoon.devices.flatMap { d -> d.events.filterIsInstance<ShareEvent.DeviceLost>() }
+        assertTrue("devices dropped: $lost", lost.isEmpty())
+    }
+
+    @Test fun `a feeding frenzy over a narrow link drops no device`() = runTest(timeout = 3.minutes) {
+        // Three phones in a row over Bluetooth-like links, the middle one full of food: everything
+        // it says goes up its one link, and on down the third phone's.
+        val net = FakeNetwork(backgroundScope, { testScheduler.currentTime }, latencyMs = 20, jitterMs = 10, bytesPerS = NARROW)
+        val lagoon = FakeLagoon(backgroundScope, { testScheduler.currentTime }, net, listOf(phone, phone, phone), chromis(30))
+        lagoon.start()
+        advanceTimeBy(3_000)
+        val mid = lagoon.devices[1]
+        val r = mid.shared!!.layout.value.rectOf(mid.link.self)!!
+        val rnd = Random(3)
+        val paces = ArrayList<Int>()
+        repeat(300) { i ->
+            mid.sim.drop(Vec2(r.x + rnd.nextFloat() * r.w, r.y + rnd.nextFloat() * r.h), 1f, Vec2((rnd.nextFloat() - 0.5f) * 6f, (rnd.nextFloat() - 0.5f) * 6f))
+            if (i % 10 == 9) {
+                advanceTimeBy(500)
+                paces += lagoon.devices.map { it.shared!!.pace }
+            }
+        }
+        repeat(30) {
+            advanceTimeBy(500)
+            paces += lagoon.devices.map { it.shared!!.pace }
+        }
+        // It slowed down while the links were behind, and every device kept the host's pace.
+        assertTrue("never slowed down: $paces", paces.any { it > 1 })
+        val lost = lagoon.devices.flatMap { d -> d.events.filterIsInstance<ShareEvent.DeviceLost>() }
+        assertTrue("devices dropped: $lost", lost.isEmpty())
+        // A guest starts out of touch until its first answer; after that, its lease must never run out.
+        val fenced = lagoon.devices.drop(1).flatMap { d -> d.events.filterIsInstance<ShareEvent.Fenced>().dropWhile { it.fenced }.filter { it.fenced } }
+        assertTrue("leases ran out: $fenced", fenced.isEmpty())
+        lagoon.devices.forEach { it.sim.frozen = true }
+        advanceTimeBy(3_000)
+        lagoon.assertNeverTwice()
+        lagoon.assertEachSimulatedOnce()
     }
 
     @Test fun `a bite at food another device owns is decided by that device`() = runTest {

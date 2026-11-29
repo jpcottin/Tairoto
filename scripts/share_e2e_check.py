@@ -21,6 +21,8 @@ from pathlib import Path
 TOLERANCE_S = 0.05  # the clocks agree to a few ms between emulators; allow more
 # Changing hands takes a round trip to the host; an offer nobody takes runs out after 0.5 s.
 MAX_GAP_S = 1.5
+# The host takes over a device it has not heard from for this long (ShareConfig.lostS).
+LOST_S = 2.5
 
 
 def events(path):
@@ -74,51 +76,76 @@ def main(out_dir, serials):
         return 1
     ids = set(scene["ids"])
     # How far each device's shared clock may be off: half its longest round trip to the host (s).
+    # By slot: a device that rejoins comes back under a new one.
     clock_err = {}
-    for s, st in statuses.items():
-        rtts = [e.get("rtt", -1) for e in st if e.get("rtt", -1) > 0]
-        clock_err[slot.get(s)] = min(1.0, max(rtts) / 2000.0) if rtts else 0.0
+    for st in statuses.values():
+        for e in st:
+            if e.get("rtt", -1) > 0:
+                clock_err[e["self"]] = max(clock_err.get(e["self"], 0.0), min(1.0, e["rtt"] / 2000.0))
     # The logs are read one device after another while the lagoon swims on: each is cut where
     # the first one read ends, so none has news the others' logs could not have had yet.
     log_end = min(max(e["t"] for e in ev if "t" in e) for ev in logs.values() if any("t" in e for e in ev))
+
+    def shares(ev):
+        """A device's log in stretches, one per time it joined (or hosted): (slot, events, end)."""
+        out, cur, self_ = [], [], None
+        for e in ev:
+            if e["ev"] == "share":
+                if self_ is not None:
+                    out.append((self_, cur, None))
+                self_, cur = e["self"], [e]
+            elif e["ev"] == "left" and self_ is not None:
+                # Stopped simulating there and then (older logs did not say when: its last word).
+                end = e.get("t", max((x["t"] for x in cur if "t" in x), default=float("-inf")))
+                out.append((self_, cur, end))
+                self_, cur = None, []
+            elif self_ is not None:
+                cur.append(e)
+        if self_ is not None:
+            out.append((self_, cur, None))
+        return out
+
     intervals = defaultdict(list)  # id -> [(start, end, slot)]
     for s, ev in logs.items():
         if s not in slot:
             continue
-        open_at = {}
-        # What each device simulates from the start: listed in its own scene line ("mine"), or, in
-        # logs from before that was written, the host's whole lagoon.
-        own = next((e for e in ev if e["ev"] == "scene"), None)
-        if own is not None and "mine" in own:
-            for cid in own["mine"]:
-                open_at[cid] = float("-inf")
+        for who, part, end in shares(ev):
+            open_at = {}
+            # What each device simulates from the start: listed in its own scene line ("mine"), or, in
+            # logs from before that was written, the host's whole lagoon.
+            own = next((e for e in part if e["ev"] == "scene"), None)
+            if own is not None and "mine" in own:
+                for cid in own["mine"]:
+                    open_at[cid] = float("-inf")
+                    ids.add(cid)
+            elif who == 0:
+                for cid in ids:
+                    open_at[cid] = float("-inf")
+            # In the order they happened (the order written): a device's estimate of the shared clock
+            # can step back a little when a better answer from the host comes in.
+            for e in (e for e in part if e["ev"] in ("took", "released") and e["t"] <= log_end):
+                cid = e["id"]
                 ids.add(cid)
-        elif s == host:
-            for cid in ids:
-                open_at[cid] = float("-inf")
-        for e in sorted((e for e in ev if e["ev"] in ("took", "released") and e["t"] <= log_end), key=lambda e: e["t"]):
-            cid = e["id"]
-            ids.add(cid)
-            if e["ev"] == "took":
-                open_at.setdefault(cid, e["t"])
-            elif cid in open_at:
-                intervals[cid].append((open_at.pop(cid), e["t"], slot[s]))
-        for cid, st in open_at.items():
-            intervals[cid].append((st, float("inf"), slot[s]))
+                if e["ev"] == "took":
+                    open_at.setdefault(cid, e["t"])
+                elif cid in open_at:
+                    intervals[cid].append((open_at.pop(cid), e["t"], who))
+            for cid, st in open_at.items():
+                intervals[cid].append((st, float("inf") if end is None else max(st, end), who))
     # When each device was out of touch with the host (its lease lapsed): it simulates nothing then.
     fenced = defaultdict(list)  # slot -> [(start, end)]
     for s, ev in logs.items():
         if s not in slot:
             continue
-        since = None
+        since = {}
         for e in sorted((e for e in ev if e["ev"] == "fenced"), key=lambda e: e["t"]):
-            if e["fenced"] and since is None:
-                since = e["t"]
-            elif not e["fenced"] and since is not None:
-                fenced[slot[s]].append((since, e["t"]))
-                since = None
-        if since is not None:
-            fenced[slot[s]].append((since, float("inf")))
+            who = e["self"]
+            if e["fenced"] and who not in since:
+                since[who] = e["t"]
+            elif not e["fenced"] and who in since:
+                fenced[who].append((since.pop(who), e["t"]))
+        for who, t in since.items():
+            fenced[who].append((t, float("inf")))
 
     def out_of_touch(who, a, b):
         """True if [who] was out of touch with the host at some moment between a and b."""
@@ -139,6 +166,10 @@ def main(out_dir, serials):
             elif e["ev"] == "lost":
                 departed.add(e["device"])
     went_home = set().union(*(mine.get(d, set()) for d in departed if d != 0)) if departed else set()
+    # When each device left on its own (its link closed, or it stopped), by slot.
+    left_at = {who: end for ev in logs.values() for who, _, end in shares(ev) if end is not None}
+    # Devices the host gave up on (not heard from in time, or their link closed), and when.
+    given_up = [(e["device"], round(e["t"], 1)) for e in logs[host] if e["ev"] == "lost"]
 
     overlaps, gaps, lost, pauses = [], [], [], []
     for cid in sorted(ids):
@@ -153,11 +184,17 @@ def main(out_dir, serials):
                 # moment (fenced), it simulates nothing until the host answers. Safe, not a hand-over.
                 if b[0] - a[1] > MAX_GAP_S:
                     pauses.append((cid, a, b))
+            elif a[2] in left_at and 0 <= left_at[a[2]] - a[1] < MAX_GAP_S and b[0] - a[1] <= LOST_S + MAX_GAP_S:
+                # Its device left without handing it over, or just after offering it (its link dropped:
+                # the offer never arrived). Nobody simulates it
+                # until the host takes over (lostS). Whether a device should have lost touch is checked below.
+                pauses.append((cid, a, b))
             elif b[0] - a[1] > MAX_GAP_S:
                 # Handed to a device that lost touch with the host meanwhile: it may not simulate
                 # until the host answers again. That is the lease doing its job, a pause like the
                 # ones above, not a hand-over that took too long.
-                if out_of_touch(b[2], a[1], b[0]):
+                # Or offered by a device that lost touch right after: its offer waited on that link.
+                if out_of_touch(b[2], a[1], b[0]) or out_of_touch(a[2], a[1], b[0]):
                     pauses.append((cid, a, b))
                 else:
                     gaps.append((cid, a, b))
@@ -167,6 +204,8 @@ def main(out_dir, serials):
             continue
         if last is None or (last[1] != float("inf") and log_end - last[1] > MAX_GAP_S):
             lost.append((cid, last))
+    check(not given_up, "no device lost touch with the lagoon" +
+          (f" (the host gave up on slot, at: {given_up})" if given_up else ""))
     took = sum(1 for ev in logs.values() for e in ev if e["ev"] == "took")
     print(f"  {took} hand-overs; {len(ids)} creatures; {sum(len(v) for v in intervals.values())} stretches of ownership")
     check(took >= 10, "fish swam from screen to screen (at least 10 hand-overs)")

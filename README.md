@@ -310,9 +310,11 @@ Direct, so this way is tried on real phones only.
 
 The links are compressed (zlib, flushed at every frame: the messages are JSON
 and shrink about six times), which is what makes Bluetooth enough: in a
-feeding frenzy the busiest screen sends some 30–40 kB/s. A relay tells a
-compressed link from a plain one by its first byte. States wanted by several
-screens go out once, as a broadcast the relay fans out.
+feeding frenzy the busiest screen sends some 20–25 kB/s. A relay tells a
+compressed link from a plain one by its first byte. States and food wanted by
+several screens go out once, as a broadcast the relay fans out, and when a
+link falls behind every device slows down until it catches up (see
+[docs/SHARING.md](docs/SHARING.md)).
 
 For emulators, run the relay on the computer and use *Through a computer*:
 

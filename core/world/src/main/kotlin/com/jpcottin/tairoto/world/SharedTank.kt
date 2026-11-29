@@ -20,6 +20,19 @@ data class ShareConfig(
     /** Every so many ticks a device pings the host, renewing its lease. */
     val pingEveryTicks: Int = 4,
     val scentEveryTicks: Int = 8,
+    /** Every so many ticks a device says where its food near other screens is: it drifts, and is dead-reckoned between. */
+    val foodEveryTicks: Int = 3,
+    /**
+     * When some device's pings come back slower than [slowRttS], every device
+     * sends its states, food and scents half as often (down to a [maxPace]th),
+     * until they come back faster than [easyRttS] again: a narrow link
+     * (Bluetooth) that falls behind then catches up, instead of the delay
+     * growing until its device is given up on. Pings and hand-overs are never
+     * slowed down.
+     */
+    val maxPace: Int = 4,
+    val slowRttS: Double = 0.35,
+    val easyRttS: Double = 0.15,
     /** A screen hears about everything this close to it at the full rate. */
     val interestMm: Float = 45f,
     /** A creature has to be this far inside the next screen before it is handed over, so an edge is no coin toss. */
@@ -152,6 +165,26 @@ class SharedTank(
     private var scentsDirty = false
 
     private var lastAnsweredPing: Double? = null
+
+    /** How much slower than usual states go out (1, 2, 4): the host's call, from the slowest link. */
+
+    var pace = 1
+
+        private set
+
+    private var paceChangedAt = Double.NEGATIVE_INFINITY
+
+    /** How long each guest's last ping took to come back, as it said, and when it said it (host only). */
+
+    private val peerRtt = HashMap<DeviceId, Pair<Double, Double>>()
+
+    /** Each guest's key to this lagoon, to let its old self go when it joins again (host only). */
+
+    private val keys = HashMap<Long, DeviceId>()
+
+    private val keyRandom = java.security.SecureRandom()
+
+    private var lastRttS: Double? = null
     /** The last [ShareEvent.Fenced] said this device is out of touch (a guest starts out so, until its first pong). */
     private var fencedReported = false
     private var left = false
@@ -281,7 +314,7 @@ class SharedTank(
         // What only the referee says is believed only from the referee (slot 0, stamped by the relay).
         val fromHost = from.slot == HOST_SLOT
         when (val m = env.msg) {
-            is Msg.Hello -> if (isHost) welcome(from, m.screen, m.brings)
+            is Msg.Hello -> if (isHost) welcome(from, m.screen, m.brings, retire(m.was, from))
             is Msg.Arrange -> if (isHost) {
                 val lay = layoutState.value
                 apply(lay.moved(m.device, m.center, m.turns, baseSize()))
@@ -293,9 +326,14 @@ class SharedTank(
                 session.growTo(m.layout.tank)
                 publishStatus()
             }
-            is Msg.Ping -> if (isHost) send(Msg.Pong(m.sent, now()), from)
+            is Msg.Ping -> if (isHost) {
+                if (m.rttMs >= 0) peerRtt[from] = m.rttMs / 1000.0 to now()
+                send(Msg.Pong(m.sent, now(), pace), from)
+            }
             is Msg.Pong -> if (fromHost) {
                 clock.onPong(m.sent, m.host, now())
+                lastRttS = now() - m.sent
+                pace = m.pace.coerceIn(1, config.maxPace)
                 lastAnsweredPing = maxOf(lastAnsweredPing ?: m.sent, m.sent)
                 if (fencedReported && leaseValid()) {
                     fencedReported = false
@@ -308,6 +346,18 @@ class SharedTank(
                     if (shouldSimulate(c.id)) continue
                     lastState[c.id] = c to m.t
                     ghostIn[c.id] = GhostUpdate(c, age)
+                }
+            }
+            is Msg.Poses -> {
+                val age = (sharedNow() - m.t).toFloat().coerceAtLeast(0f)
+                for (p in m.creatures) {
+                    if (shouldSimulate(p.id)) continue
+                    // Moved on from the last full state; none yet, and the next full one comes soon.
+                    val (base, heardAt) = lastState[p.id] ?: continue
+                    if (m.t < heardAt) continue
+                    val c = base.withPose(p, heardAt, m.t)
+                    lastState[p.id] = c to m.t
+                    ghostIn[p.id] = GhostUpdate(c, age)
                 }
             }
             is Msg.Handoff -> onHandoff(m)
@@ -442,7 +492,21 @@ class SharedTank(
         apply(next)
     }
 
-    private fun welcome(device: DeviceId, screen: ScreenMm, brings: Visitors? = null) {
+    /**
+     * A device joining again shows the key its old self was let in with: that
+     * one's link broke (one device, one share), so it is let go now, its
+     * creatures taken over and what it brought sent home, to come back with
+     * it. Returns the old self, or null.
+     */
+    private fun retire(key: Long, by: DeviceId): DeviceId? {
+        if (key == 0L) return null
+        val old = keys.remove(key) ?: return null
+        if (old == by) return null
+        deviceLost(old, now())
+        return old
+    }
+
+    private fun welcome(device: DeviceId, screen: ScreenMm, brings: Visitors? = null, retired: DeviceId? = null) {
         lost.remove(device)
         fencedPeers.remove(device)
         lastHeard[device] = now()
@@ -460,7 +524,7 @@ class SharedTank(
         val visitors = brings?.takeIf { !it.isEmpty }?.let { v ->
             val p = next.placement(device)!!
             val half = Vec2(screen.widthMm / 2f, screen.heightMm / 2f)
-            session.visitorsFrom(v, device, { at -> p.toTable(at + half) }, Turns.radians(p.turns))
+            session.visitorsFrom(v, device, { at -> p.toTable(at + half) }, Turns.radians(p.turns), leaving = retired)
         } ?: Visitors()
         for (c in visitors.creatures) {
             mirror[c.id] = Ownership(device, 0)
@@ -473,7 +537,9 @@ class SharedTank(
         val scene = session.scene.value.withPlaces(places).withoutUnusedSkins().let {
             it.copy(creatures = it.creatures + visitors.creatures, decor = it.decor + visitors.decor, skins = it.skins + visitors.skins)
         }
-        send(Msg.Join(scene, ownersSnapshot() + visitors.creatures.map { OwnerEntry(it.id, device, 0) }, next, now()), device)
+        val key = generateSequence { keyRandom.nextLong() }.first { it != 0L && it !in keys }
+        keys[key] = device
+        send(Msg.Join(scene, ownersSnapshot() + visitors.creatures.map { OwnerEntry(it.id, device, 0) }, next, now(), key), device)
         // Everyone else (and this device) hears of them as of anything new.
         for (c in visitors.creatures) broadcast(Msg.Spawn(c, device, visitors.skins.firstOrNull { it.id == c.skin }))
         for (d in visitors.decor) broadcast(Msg.PlaceDecor(d))
@@ -537,6 +603,7 @@ class SharedTank(
     private fun deviceLost(device: DeviceId, at: Double) {
         if (device in lost) return
         lost += device
+        keys.values.removeAll { it == device }
         lastHeard.remove(device)
         fencedPeers.remove(device)
         val results = registry.deviceLost(device)
@@ -663,7 +730,11 @@ class SharedTank(
 
         if (leaseValid() && !left) decideHandoffs(out)
         sendStates(t, out)
-        if (!isHost && !left && ticks % config.pingEveryTicks == 0L) send(Msg.Ping(local, fenced = !leaseValid()), hostOf())
+        if (isHost) adjustPace(local)
+        if (!isHost && !left && ticks % config.pingEveryTicks == 0L) {
+            val rtt = lastRttS?.let { (it * 1000).toInt().coerceAtLeast(0) } ?: -1
+            send(Msg.Ping(local, fenced = !leaseValid(), rttMs = rtt), hostOf())
+        }
         if (!isHost && !left && !leaseValid() && !fencedReported) {
             // Said once, however the lease ran out: between two ticks, if this device was too busy
             // to tick, as much as during one. Stamped with when it ran out, not when it was noticed.
@@ -717,27 +788,63 @@ class SharedTank(
         }
     }
 
+    /**
+     * The host sets the pace for everyone from the slowest link it hears of:
+     * twice as slow at once when a device's pings come back late, back up
+     * only once they have been quick for a while.
+     */
+    private fun adjustPace(local: Double) {
+        peerRtt.entries.removeAll { (d, v) -> local - v.second > PACE_MEMORY_S || d !in members() }
+        val worst = peerRtt.values.maxOfOrNull { it.first } ?: 0.0
+        val since = local - paceChangedAt
+        when {
+            worst > config.slowRttS && pace < config.maxPace && since > PACE_UP_WAIT_S -> {
+                pace = minOf(pace * 2, config.maxPace)
+                paceChangedAt = local
+            }
+            worst < config.easyRttS && pace > 1 && since > PACE_DOWN_WAIT_S -> {
+                pace /= 2
+                paceChangedAt = local
+            }
+        }
+    }
+
     private fun sendStates(t: Double, out: SimOutput) {
         val lay = layoutState.value
-        val far = ticks % config.farEveryTicks == 0L
-        val scentTick = ticks % config.scentEveryTicks == 0L
+        // Slowed down while some link is behind: everything but pings and hand-overs goes out less often.
+        if (ticks % pace != 0L) return
+        val far = ticks % (config.farEveryTicks * pace) == 0L
+        val scentTick = ticks % (config.scentEveryTicks * pace) == 0L
+        val foodTick = ticks % (config.foodEveryTicks * pace) == 0L
         val peers = members()
         // Creatures each screen should hear about. Said once to everyone when more than one screen
         // wants news: this device's own link is the narrow part (Bluetooth), the relay fans it out.
         val wanted = peers.associateWith { p -> out.owned.filter { far || lay.near(p, it.at, it.z, config.interestMm) } }
         val askers = wanted.filterValues { it.isNotEmpty() }.keys
+        // Everything in full on the far ticks; in between, the near ones' poses only.
+        fun said(creatures: List<NetCreature>): Msg =
+            if (far) Msg.States(t, creatures.map { it.compact() }) else Msg.Poses(t, creatures.map { it.pose() })
         if (askers.size > 1 || (far && peers.size > 1)) {
             val union = out.owned.filter { c -> wanted.values.any { c in it } }
-            broadcast(Msg.States(t, union.map { it.compact() }))
+            broadcast(said(union))
         } else {
             for (p in peers) {
                 val creatures = wanted.getValue(p)
-                if (creatures.isNotEmpty() || far) send(Msg.States(t, creatures.map { it.compact() }), p)
+                if (creatures.isNotEmpty() || far) send(said(creatures), p)
+            }
+        }
+        if (foodTick) {
+            // Like the creatures: said once to everyone when more than one screen wants it.
+            val foodWanted = peers.associateWith { p -> out.food.filter { lay.near(p, it.at, it.z, config.interestMm) } }
+            val foodAskers = foodWanted.filterValues { it.isNotEmpty() }
+            if (foodAskers.size > 1) {
+                val union = out.food.filter { f -> foodAskers.values.any { f in it } }
+                broadcast(Msg.Foods(t, union.take(config.maxFoodPerMessage).map { it.compact() }))
+            } else {
+                for ((p, food) in foodAskers) send(Msg.Foods(t, food.take(config.maxFoodPerMessage).map { it.compact() }), p)
             }
         }
         for (p in peers) {
-            val food = out.food.filter { lay.near(p, it.at, it.z, config.interestMm) }.take(config.maxFoodPerMessage).map { it.compact() }
-            if (food.isNotEmpty()) send(Msg.Foods(t, food), p)
             if (scentTick) {
                 // What is near that screen it sees as food; further off, only as a scent.
                 val scents = out.scents.filter { !lay.near(p, it.at, it.z, config.interestMm) }.map { it.compact() }
@@ -806,14 +913,20 @@ class SharedTank(
         private const val FOOD_FORGET_S = 10.0
         /** A device's clock is trusted to this, however slow its link: past it, a swipe is too uncertain to pair. */
         private const val MAX_CLOCK_ERR_S = 1.0
+        /** A device's word on how slow its link is counts this long. */
+        private const val PACE_MEMORY_S = 3.0
+        /** Between slowing down twice: long enough for the first to show in the pings. */
+        private const val PACE_UP_WAIT_S = 1.0
+        /** Quick pings for this long before speeding up again. */
+        private const val PACE_DOWN_WAIT_S = 4.0
 
         /**
          * Asks the host of the session [link] is in to let this device in:
          * sends its screen, waits for the lagoon. Null if no answer in time.
          */
-        suspend fun requestJoin(link: Link, screen: ScreenMm, timeoutMs: Long, brings: Visitors? = null): Msg.Join? = withTimeoutOrNull(timeoutMs) {
+        suspend fun requestJoin(link: Link, screen: ScreenMm, timeoutMs: Long, brings: Visitors? = null, was: Long = 0): Msg.Join? = withTimeoutOrNull(timeoutMs) {
             val host = link.peers.first { peers -> peers.any { it.slot == HOST_SLOT } }.first { it.slot == HOST_SLOT }
-            link.send(Msg.Hello(link.self, screen, brings), host)
+            link.send(Msg.Hello(link.self, screen, brings, was), host)
             link.incoming.first { it.msg is Msg.Join }.msg as Msg.Join
         }
 

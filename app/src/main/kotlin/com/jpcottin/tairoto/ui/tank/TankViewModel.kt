@@ -787,6 +787,8 @@ class TankViewModel(
         if (!rejoining) {
             stopRejoining()
             userStopped = false
+            // A lagoon joined afresh: no old self there to let go.
+            joinKey = 0
         }
         lastTarget = target
         setShare { it.copy(phase = SharePhase.CONNECTING, message = if (rejoining) it.message else null) }
@@ -800,7 +802,7 @@ class TankViewModel(
                 return@launch
             }
             try {
-                joined(conn, screen)
+                joined(conn, screen, was = if (rejoining) joinKey else 0)
             } catch (e: CancellationException) {
                 // Stopped while waiting for the lagoon: the connection made is closed, not left half joined.
                 conn.close()
@@ -810,13 +812,14 @@ class TankViewModel(
     }
 
     /** The connection is made: asks the host in, and on its answer joins its lagoon. */
-    private suspend fun joined(conn: ShareConnection, screen: ScreenMm) {
-        val join = SharedTank.requestJoin(conn.link, screen, JOIN_TIMEOUT_MS, brings())
+    private suspend fun joined(conn: ShareConnection, screen: ScreenMm, was: Long) {
+        val join = SharedTank.requestJoin(conn.link, screen, JOIN_TIMEOUT_MS, brings(), was)
         if (join == null) {
             conn.close()
             failShare(null, "The lagoon did not answer")
             return
         }
+        joinKey = join.key
         saveNow()
         // This device's own lagoon stops feeding the engine before it is emptied for the shared one.
         sessionJob?.cancel()
@@ -882,6 +885,8 @@ class TankViewModel(
         }
         within(job).launch {
             conn.ended.collect { reason ->
+                // What the link said, kept: a guest's message cannot tell a host that stopped from a link that broke.
+                netLog(json("ended", "t" to sh.sharedNow(), "self" to sh.self.slot, "reason" to reason))
                 // A guest cannot tell a host that stopped from a link that broke: it tries to rejoin, a while.
                 endShare(
                     if (r == ShareRole.GUEST) "${state.value.share.hostName ?: "The host"} stopped sharing" else "Sharing stopped: $reason",
@@ -1063,6 +1068,8 @@ class TankViewModel(
 
     /** The lagoon this device last joined, to try again if the link breaks. */
     private var lastTarget: JoinTarget? = null
+    /** The key the host let this device in with: shown when joining again, so its old self is let go at once. */
+    private var joinKey = 0L
     /** Stop was tapped since the last share or join began: nothing tries again by itself. */
     private var userStopped = false
     private var rejoinJob: Job? = null
@@ -1115,7 +1122,8 @@ class TankViewModel(
             delay(GOODBYE_MS) // the goodbye goes out before the connection closes
         }
         conn?.close()
-        netLog(json("left", "self" to sh.self.slot, "why" to (message ?: "stopped")))
+        // When it stopped simulating, so a log can close what it simulated there and then.
+        netLog(json("left", "t" to sh.sharedNow(), "self" to sh.self.slot, "why" to (message ?: "stopped")))
         sync.simulatesHere = { true }
         engine.setFoodSlot(0)
         val screen = screenMm
@@ -1285,6 +1293,8 @@ class TankViewModel(
                 "status", "t" to sh.sharedNow(), "self" to sh.self.slot, "devices" to st.devices, "owned" to st.owned,
                 "creatures" to sh.session.scene.value.creatures.size,
                 "bytesIn" to (connection?.bytesIn ?: 0L), "bytesOut" to (connection?.bytesOut ?: 0L),
+                "queued" to (connection?.queued ?: 0), "relayQ" to (connection?.relayBacklog ?: 0),
+                "sentBy" to RawJson((connection?.sentByKind ?: emptyMap()).entries.joinToString(",", "{", "}") { "\"${it.key}\":${it.value}" }),
                 "in" to st.handoffsIn, "out" to st.handoffsOut, "connected" to st.connected,
                 "rtt" to (st.rttMs ?: -1f), "dropped" to l.dropped, "eaten" to l.eaten, "decomposed" to l.decomposed,
                 "sent" to l.sent, "received" to l.received, "water" to l.inWater,

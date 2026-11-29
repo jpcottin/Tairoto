@@ -94,6 +94,8 @@ for s in "${serials[@]}"; do
     adbs "$s" exec-out screencap -p > "$out/$s.png" || true
     # Logcat drops lines from a busy app: the app also writes every line to a file.
     adbs "$s" exec-out run-as "$pkg" cat files/net-log.jsonl > "$out/$s.log"
+    # Why a connection closed, if one did (the relay, Bluetooth, Wi-Fi Direct), in the app's words.
+    adbs "$s" logcat -d -s TairotoShare TairotoWifiDirect > "$out/$s-share.txt" 2>/dev/null || true
     # If the app stopped answering, Android kept what its main thread was doing.
     adbs "$s" shell dumpsys dropbox --print data_app_anr > "$out/$s-anr.txt" 2>/dev/null || true
 done

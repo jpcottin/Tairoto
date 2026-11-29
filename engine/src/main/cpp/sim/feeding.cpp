@@ -10,7 +10,7 @@ namespace dt {
 namespace {
 constexpr float kFullHunger = 0.12f;  // below this a creature does not look for food
 constexpr float kSinkFlake = 3.2f, kSinkPellet = 9.0f, kSinkCrumb = 2.2f;  // mm/s
-constexpr float kFoodForget = 1.0f;  // s without word from its owner: another device's food is gone
+constexpr float kFoodForget = 2.0f;  // s without word from its owner: another device's food is gone (it is told of every 0.2-0.8 s)
 }  // namespace
 
 double World::foodMass() const {

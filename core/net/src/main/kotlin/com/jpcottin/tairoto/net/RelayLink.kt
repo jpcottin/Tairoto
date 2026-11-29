@@ -64,6 +64,14 @@ class RelayLink private constructor(
     val bytesIn: Long get() = wire.bytesIn
     val bytesOut: Long get() = wire.bytesOut
 
+    /** Frames sent and not yet written out: how far this device's own link has fallen behind. */
+    val queued: Int get() = waiting.get()
+    private val waiting = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Bytes sent so far by kind of message (before compression), for logs: what fills a narrow link. */
+    val sentByKind: Map<String, Long> get() = byKind.mapValues { it.value.get() }
+    private val byKind = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>()
+
     init {
         scope.launch { readLoop() }
         scope.launch { writeLoop() }
@@ -75,7 +83,8 @@ class RelayLink private constructor(
         // A broadcast reaches this device too, as on every link; the relay sends it to the others.
         if (to == null || to.slot == self.slot) inbox.trySend(Envelope(self, to, Wire.decode(text)))
         if (to?.slot == self.slot) return
-        outbox.trySend(Frame.data(self.slot, to?.slot ?: Frame.EVERYONE, text))
+        byKind.getOrPut(msg::class.simpleName ?: "?") { java.util.concurrent.atomic.AtomicLong() }.addAndGet(text.length.toLong())
+        if (outbox.trySend(Frame.data(self.slot, to?.slot ?: Frame.EVERYONE, text)).isSuccess) waiting.incrementAndGet()
     }
 
     private suspend fun writeLoop() {
@@ -83,12 +92,15 @@ class RelayLink private constructor(
             // Until closed, and then what was queued before closing (a goodbye) still goes out.
             for (f in outbox) {
                 FrameIo.write(output, f)
+                var n = 1
                 // What is queued behind it goes in the same flush.
                 while (true) {
                     val next = outbox.tryReceive().getOrNull() ?: break
                     FrameIo.write(output, next)
+                    n++
                 }
                 output.flush()
+                waiting.addAndGet(-n)
             }
             closed("closed")
         } catch (e: IOException) {

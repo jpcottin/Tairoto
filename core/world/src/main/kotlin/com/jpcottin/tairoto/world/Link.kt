@@ -14,9 +14,14 @@ import kotlinx.serialization.json.Json
 /** Everything devices say to each other. */
 @Serializable
 sealed interface Msg {
-    /** A device asks the host in, or says its screen changed; joining, with what it [brings] of its own lagoon. */
+    /**
+     * A device asks the host in, or says its screen changed; joining, with
+     * what it [brings] of its own lagoon. A device whose link broke, joining
+     * again, shows the key it was let in with before ([was]): the host then
+     * lets its old self go at once, instead of after [ShareConfig.lostS].
+     */
     @Serializable @SerialName("hello")
-    data class Hello(val device: DeviceId, val screen: ScreenMm, val brings: Visitors? = null) : Msg
+    data class Hello(val device: DeviceId, val screen: ScreenMm, val brings: Visitors? = null, val was: Long = 0) : Msg
 
     @Serializable @SerialName("spawn")
     data class Spawn(val creature: CreatureSpec, val owner: DeviceId, val skin: Skin? = null) : Msg
@@ -60,7 +65,14 @@ sealed interface Msg {
 
     /** The host welcomes a device: the lagoon as it is, who owns what, and where every screen lies. */
     @Serializable @SerialName("join")
-    data class Join(val scene: TankScene, val owners: List<OwnerEntry>, val layout: Layout, @SerialName("ts") val t: Double) : Msg
+    data class Join(
+        val scene: TankScene,
+        val owners: List<OwnerEntry>,
+        val layout: Layout,
+        @SerialName("ts") val t: Double,
+        /** This device's key to this lagoon, to show if it has to join again (0: none). */
+        @SerialName("k") val key: Long = 0,
+    ) : Msg
 
     /** Where every screen lies now (a device joined or left). */
     @Serializable @SerialName("layout")
@@ -98,14 +110,24 @@ sealed interface Msg {
      * there until it hears from the host again.
      */
     @Serializable @SerialName("ping")
-    data class Ping(val sent: Double, @SerialName("f") val fenced: Boolean = false) : Msg
+    data class Ping(
+        val sent: Double,
+        @SerialName("f") val fenced: Boolean = false,
+        /** How long this device's last ping took to come back, in ms (-1 before the first). */
+        @SerialName("r") val rttMs: Int = -1,
+    ) : Msg
 
+    /** The host's answer, with its time, and the [pace] it asks everyone to keep (1: full speed). */
     @Serializable @SerialName("pong")
-    data class Pong(val sent: Double, val host: Double) : Msg
+    data class Pong(val sent: Double, val host: Double, @SerialName("p") val pace: Int = 1) : Msg
 
     /** The creatures a device simulates, as they were at shared time [t]. */
     @Serializable @SerialName("states")
     data class States(@SerialName("ts") val t: Double, val creatures: List<NetCreature>) : Msg
+
+    /** Between full [States]: only where the creatures are and how they move, at shared time [t]. */
+    @Serializable @SerialName("poses")
+    data class Poses(@SerialName("ts") val t: Double, val creatures: List<NetPose>) : Msg
 
     /** The food a device owns, as it was at shared time [t]. */
     @Serializable @SerialName("foods")
