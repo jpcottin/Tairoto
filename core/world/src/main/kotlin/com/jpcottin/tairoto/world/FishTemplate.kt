@@ -40,8 +40,16 @@ object FishTemplate {
     /** How far it reaches below (towards v = 1). */
     fun bottom(u: Float): Float = max(max(body(u), tail(u)), anal(u))
 
-    /** The fork of the tail: the notch cut into its end. */
-    private fun inFork(u: Float, v: Float): Boolean = u > FORK_U && kotlin.math.abs(v) < 0.5f * (u - FORK_U) / (1f - FORK_U)
+    /**
+     * The fork of the tail: the notch cut into its end, bounded by the same
+     * straight lines the printed outline draws, from each tip of the tail at
+     * u = 1 to the fork's apex.
+     */
+    private fun inFork(u: Float, v: Float): Boolean {
+        if (u <= FORK_U) return false
+        val tip = if (v < 0f) top(1f) else bottom(1f)
+        return kotlin.math.abs(v) < tip * (u - FORK_U) / (1f - FORK_U)
+    }
 
     private const val FORK_U = 0.86f
 
