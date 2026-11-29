@@ -146,6 +146,8 @@ class SharedTank(
     private var scentsDirty = false
 
     private var lastAnsweredPing: Double? = null
+    /** The last [ShareEvent.Fenced] said this device is out of touch (a guest starts out so, until its first pong). */
+    private var fencedReported = false
     private var left = false
     private var gone = false
     private var ticks = 0L
@@ -189,6 +191,12 @@ class SharedTank(
         if (left || gone) return false
         val last = lastAnsweredPing ?: return false
         return now() - last < config.leaseS - 2 * config.tickS
+    }
+
+    /** When the lease ran out, in shared time (no later than [now]); [now] if there never was one. */
+    private fun lapsedAt(now: Double): Double {
+        val last = lastAnsweredPing ?: return now
+        return minOf(now, clock.sharedTime(last + config.leaseS - 2 * config.tickS))
     }
 
     /** Should the local simulation simulate this creature right now? */
@@ -265,9 +273,11 @@ class SharedTank(
             is Msg.Ping -> if (isHost) send(Msg.Pong(m.sent, now()), from)
             is Msg.Pong -> {
                 clock.onPong(m.sent, m.host, now())
-                val before = leaseValid()
                 lastAnsweredPing = maxOf(lastAnsweredPing ?: m.sent, m.sent)
-                if (!before && leaseValid()) onEvent(ShareEvent.Fenced(sharedNow(), false))
+                if (fencedReported && leaseValid()) {
+                    fencedReported = false
+                    onEvent(ShareEvent.Fenced(sharedNow(), false))
+                }
             }
             is Msg.States -> {
                 val age = (sharedNow() - m.t).toFloat().coerceAtLeast(0f)
@@ -323,7 +333,8 @@ class SharedTank(
             is Msg.Bye -> if (isHost && m.device != self) deviceLost(m.device, now())
             is Msg.Gone -> if (m.device == self) {
                 gone = true
-                onEvent(ShareEvent.Fenced(sharedNow(), true))
+                if (!fencedReported) onEvent(ShareEvent.Fenced(sharedNow(), true))
+                fencedReported = true
                 publishStatus()
             }
             else -> Unit
@@ -506,7 +517,6 @@ class SharedTank(
         val t = sharedNow()
         val local = now()
         if (isHost) housekeeping(local)
-        val wasValid = leaseValid()
 
         // Those decided on last tick stop now, and are offered once stopped.
         val releasing = LinkedHashMap(toRelease)
@@ -604,7 +614,12 @@ class SharedTank(
         if (leaseValid() && !left) decideHandoffs(out)
         sendStates(t, out)
         if (!isHost && !left && ticks % config.pingEveryTicks == 0L) send(Msg.Ping(local), hostOf())
-        if (wasValid && !leaseValid() && !isHost) onEvent(ShareEvent.Fenced(t, true))
+        if (!isHost && !left && !leaseValid() && !fencedReported) {
+            // Said once, however the lease ran out: between two ticks, if this device was too busy
+            // to tick, as much as during one. Stamped with when it ran out, not when it was noticed.
+            fencedReported = true
+            onEvent(ShareEvent.Fenced(lapsedAt(t), true))
+        }
         ticks++
         publishStatus()
         flush()
