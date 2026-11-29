@@ -120,6 +120,12 @@ class SharedTank(
     private val offeredAt = HashMap<EntityId, Double>()
     private val lastHeard = HashMap<DeviceId, Double>()
     private val lost = HashSet<DeviceId>()
+    /** Devices whose last ping said their lease had run out (host only). */
+    private val fencedPeers = HashSet<DeviceId>()
+    /** When each piece of food was last heard of, here or from its owner: the map of owners is pruned by it. */
+    private val foodSeenAt = HashMap<Long, Double>()
+    /** This device's food as of the last exchange, to hand over when it leaves. */
+    private var lastFood: List<NetFood> = emptyList()
 
     /** What the local simulation simulated at the last exchange. */
     private var simOwned: Set<EntityId> = emptySet()
@@ -224,9 +230,21 @@ class SharedTank(
     /** Leaves the lagoon: stops simulating everything, then says so. */
     suspend fun leave() {
         left = true
-        sim.exchange(SimInput(release = simOwned.toList()))
+        // A guest's food stays in the lagoon: handed to the host before it says goodbye.
+        val food = if (isHost) emptyList() else lastFood.map { it.id }
+        val out = sim.exchange(SimInput(release = simOwned.toList(), releaseFood = food))
         simOwned = emptySet()
-        if (!isHost) link.send(Msg.Bye(self), hostOf())
+        if (!isHost) {
+            val host = hostOf()
+            val t = sharedNow()
+            for (f in out.releasedFood) {
+                foodOwner[f.id] = host
+                send(Msg.FoodHandoff(t, f.compact(), host), host)
+                onEvent(ShareEvent.FoodSent(t, f.id, host, f.massMg))
+            }
+            flush()
+            link.send(Msg.Bye(self), host)
+        }
         publishStatus()
     }
 
@@ -254,9 +272,14 @@ class SharedTank(
                 // A device given up on: it must start over.
                 if (env.msg !is Msg.Hello) return
             } else {
-                lastHeard[from] = now()
+                // A device out of touch (it hears nothing from here) simulates nothing: hearing it is
+                // no sign it is still there, so it is not counted, and if that lasts it is taken over.
+                (env.msg as? Msg.Ping)?.let { if (it.fenced) fencedPeers += from else fencedPeers -= from }
+                if (from !in fencedPeers) lastHeard[from] = now()
             }
         }
+        // What only the referee says is believed only from the referee (slot 0, stamped by the relay).
+        val fromHost = from.slot == HOST_SLOT
         when (val m = env.msg) {
             is Msg.Hello -> if (isHost) welcome(from, m.screen, m.brings)
             is Msg.Arrange -> if (isHost) {
@@ -265,13 +288,13 @@ class SharedTank(
             }
             is Msg.EdgeSwipe -> if (isHost) onSwipe(m)
             is Msg.Arranging -> if (isHost && layoutState.value.arranging != m.on) apply(layoutState.value.copy(arranging = m.on))
-            is Msg.LayoutChanged -> {
+            is Msg.LayoutChanged -> if (fromHost) {
                 layoutState.value = m.layout
                 session.growTo(m.layout.tank)
                 publishStatus()
             }
             is Msg.Ping -> if (isHost) send(Msg.Pong(m.sent, now()), from)
-            is Msg.Pong -> {
+            is Msg.Pong -> if (fromHost) {
                 clock.onPong(m.sent, m.host, now())
                 lastAnsweredPing = maxOf(lastAnsweredPing ?: m.sent, m.sent)
                 if (fencedReported && leaseValid()) {
@@ -295,8 +318,10 @@ class SharedTank(
                     broadcast(Msg.Owner(m.id, r.ownership.owner, r.ownership.epoch))
                 }
             }
-            is Msg.Owner -> onOwner(m)
-            is Msg.Spawn -> {
+            is Msg.Owner -> if (fromHost) onOwner(m)
+            // Registered only if the lagoon here took it (it may have been full here, not elsewhere):
+            // a creature this device does not hold must never be counted as one it could simulate.
+            is Msg.Spawn -> if (session.scene.value.creature(m.creature.id) != null) {
                 mirror[m.creature.id] = Ownership(m.owner, 0)
                 if (isHost) registry.register(m.creature.id, m.owner)
             }
@@ -313,11 +338,13 @@ class SharedTank(
                 for (f in m.food) {
                     if (foodOwner[f.id] == self) continue // late news of food handed here since
                     foodOwner[f.id] = from
+                    foodSeenAt[f.id] = now()
                     foodIn[f.id] = FoodUpdate(f, age)
                 }
             }
             is Msg.FoodHandoff -> {
                 foodOwner[m.food.id] = m.to
+                foodSeenAt[m.food.id] = now()
                 if (m.to == self) {
                     foodIn.remove(m.food.id)
                     adoptIn += m.food
@@ -330,8 +357,9 @@ class SharedTank(
             is Msg.Bite -> bitesIn += from to m.want
             is Msg.FedMsg -> fedIn += m.fed to m.hops
             is Msg.Tap -> if (from != self) tapsIn += m.at
-            is Msg.Bye -> if (isHost && m.device != self) deviceLost(m.device, now())
-            is Msg.Gone -> if (m.device == self) {
+            // A device says goodbye for itself only: the relay stamps who it is from.
+            is Msg.Bye -> if (isHost && m.device == from && from != self) deviceLost(from, now())
+            is Msg.Gone -> if (fromHost && m.device == self) {
                 gone = true
                 if (!fencedReported) onEvent(ShareEvent.Fenced(sharedNow(), true))
                 fencedReported = true
@@ -416,6 +444,7 @@ class SharedTank(
 
     private fun welcome(device: DeviceId, screen: ScreenMm, brings: Visitors? = null) {
         lost.remove(device)
+        fencedPeers.remove(device)
         lastHeard[device] = now()
         val current = layoutState.value
         val next = current.withScreen(device, screen, baseSize())
@@ -465,10 +494,14 @@ class SharedTank(
                 offeredAt[m.id] = now()
             } else {
                 // Refused (stale, or it changed hands meanwhile): tell the one who offered what is true.
-                registry[m.id]?.let { send(Msg.Owner(m.id, it.owner, it.epoch), m.from) }
+                // One the host never took in (its lagoon was full): the offerer keeps it.
+                val cur = registry[m.id]
+                send(Msg.Owner(m.id, cur?.owner ?: m.from, cur?.epoch ?: (m.epoch - 1)), m.from)
             }
         }
-        if (m.to == self) {
+        // Only a creature this device holds can be taken: claiming one it does not have would leave
+        // it simulated by nobody once the host agreed. Unclaimed, the offer runs out and it stays put.
+        if (m.to == self && session.scene.value.creature(m.id) != null) {
             m.state?.let {
                 handedState[m.id] = it
                 lastState[m.id] = it to m.t
@@ -505,6 +538,7 @@ class SharedTank(
         if (device in lost) return
         lost += device
         lastHeard.remove(device)
+        fencedPeers.remove(device)
         val results = registry.deviceLost(device)
         for (r in results) if (r is OwnershipResult.Accepted) {
             broadcast(Msg.Owner(r.id, r.ownership.owner, r.ownership.epoch))
@@ -532,7 +566,9 @@ class SharedTank(
         // Those decided on last tick stop now, and are offered once stopped.
         val releasing = LinkedHashMap(toRelease)
         toRelease.clear()
-        val foodReleasing = LinkedHashMap(foodToRelease)
+        // Food decided on last tick for a device that has since left goes nowhere: it stays here.
+        val live = members().toSet()
+        val foodReleasing = LinkedHashMap(foodToRelease.filterValues { it in live })
         foodToRelease.clear()
 
         // What the simulation should simulate now, against what it does.
@@ -583,6 +619,9 @@ class SharedTank(
         val out = sim.exchange(input)
         ledger = out.ledger
         lastOwned = out.owned
+        lastFood = out.food
+        for (f in out.food) foodSeenAt[f.id] = local
+        if (ticks % config.scentEveryTicks == 0L) forgetOldFood(local)
         simOwned = out.owned.mapTo(HashSet()) { it.id }
         for (tk in take) if (tk.id in simOwned) {
             handoffsIn++
@@ -624,7 +663,7 @@ class SharedTank(
 
         if (leaseValid() && !left) decideHandoffs(out)
         sendStates(t, out)
-        if (!isHost && !left && ticks % config.pingEveryTicks == 0L) send(Msg.Ping(local), hostOf())
+        if (!isHost && !left && ticks % config.pingEveryTicks == 0L) send(Msg.Ping(local, fenced = !leaseValid()), hostOf())
         if (!isHost && !left && !leaseValid() && !fencedReported) {
             // Said once, however the lease ran out: between two ticks, if this device was too busy
             // to tick, as much as during one. Stamped with when it ran out, not when it was noticed.
@@ -634,6 +673,15 @@ class SharedTank(
         ticks++
         publishStatus()
         flush()
+    }
+
+    /** Food not heard of for a while was eaten, rotted or left with its device: its owner is forgotten. */
+    private fun forgetOldFood(local: Double) {
+        val old = foodSeenAt.filterValues { local - it > FOOD_FORGET_S }.keys
+        for (id in old) {
+            foodSeenAt.remove(id)
+            foodOwner.remove(id)
+        }
     }
 
     private fun housekeeping(local: Double) {
@@ -754,6 +802,8 @@ class SharedTank(
         const val HOST_SLOT = 0
         /** A bite's answer chases its creature across at most this many hand-overs (or ticks). */
         private const val MAX_FED_HOPS = 12
+        /** Food not heard of for this long is forgotten (s). */
+        private const val FOOD_FORGET_S = 10.0
         /** A device's clock is trusted to this, however slow its link: past it, a swipe is too uncertain to pair. */
         private const val MAX_CLOCK_ERR_S = 1.0
 

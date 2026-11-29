@@ -1,5 +1,6 @@
 package com.jpcottin.tairoto.world
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -304,6 +305,70 @@ class SharedTankTest {
             lagoon.assertNeverTwice()
             lagoon.assertEachSimulatedOnce()
             lagoon.devices.forEach { it.job?.cancel() }
+        }
+    }
+
+    @Test fun `a device that can reach the host but not hear it is taken over too`() = runTest(timeout = 2.minutes) {
+        val lagoon = lagoon(listOf(phone, phone), chromis(30))
+        lagoon.start()
+        advanceTimeBy(6_000)
+        val (host, peer) = lagoon.devices
+        assertTrue(peer.sim.ownedCount() > 0)
+        // Only the way from the host to the guest breaks: the host still hears its pings.
+        lagoon.net!!.setCut(host.link.self, peer.link.self, isCut = true, bothWays = false)
+        advanceTimeBy(2_000)
+        assertEquals("out of touch, it simulates nothing", 0, peer.sim.ownedCount())
+        advanceTimeBy(3_000)
+        // The host no longer counts its pings, so it takes the fish over: none is left unsimulated.
+        assertTrue(host.events.any { it is ShareEvent.DeviceLost })
+        lagoon.assertNeverTwice()
+        val ids = host.session!!.scene.value.creatures.map { it.id }
+        ids.forEach { id -> assertEquals("$id", "dev0", lagoon.monitor.simulator(id)) }
+    }
+
+    @Test fun `a goodbye counts only for the device that says it`() = runTest {
+        val lagoon = lagoon(listOf(phone, phone, phone), chromis(30))
+        lagoon.start()
+        advanceTimeBy(6_000)
+        val (host, a, b) = lagoon.devices
+        // b says goodbye on a's behalf.
+        b.link.send(Msg.Bye(a.link.self), host.link.self)
+        advanceTimeBy(1_000)
+        assertTrue(host.events.none { it is ShareEvent.DeviceLost && it.device == a.link.self })
+        assertTrue(a.shared!!.status.value.connected)
+        lagoon.assertNeverTwice()
+    }
+
+    @Test fun `food a guest leaves in the water stays in the lagoon`() = runTest {
+        val lagoon = lagoon(listOf(phone, phone), chromis(4))
+        lagoon.start()
+        advanceTimeBy(3_000)
+        val (host, peer) = lagoon.devices
+        val mid = peer.shared!!.layout.value.rectOf(peer.link.self)!!.center
+        peer.sim.drop(mid, 5f, Vec2.Zero)
+        advanceTimeBy(500)
+        peer.shared!!.leave()
+        runCurrent()
+        advanceTimeBy(500)
+        val l = lagoon.totalLedger()
+        assertEquals("nothing lost: $l", 0.0, l.imbalance, 1e-3)
+        assertTrue("the host has it now", host.sim.ledgerNow().inWater > 0.0)
+    }
+
+    @Test fun `two devices adding a fish at once when one more fits leave none unsimulated`() = runTest(timeout = 2.minutes) {
+        val lagoon = lagoon(listOf(phone, phone), chromis(TankScene.MAX_CREATURES - 1))
+        lagoon.start()
+        advanceTimeBy(3_000)
+        val (host, peer) = lagoon.devices
+        // Both at the same moment: each hears its own first and finds the lagoon full for the other's.
+        launch { host.session!!.add("green_chromis", 1) }
+        launch { peer.session!!.add("green_chromis", 1) }
+        advanceTimeBy(20_000)
+        lagoon.assertNeverTwice()
+        // Whatever each device holds, every creature it holds is simulated by someone.
+        for (d in lagoon.devices) {
+            val unsimulated = d.session!!.scene.value.creatures.map { it.id }.filter { lagoon.monitor.simulator(it) == null }
+            assertTrue("${d.sim.name}: unsimulated $unsimulated", unsimulated.isEmpty())
         }
     }
 }
