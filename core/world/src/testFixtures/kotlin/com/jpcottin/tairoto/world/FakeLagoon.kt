@@ -192,7 +192,8 @@ class FakeSim(
         input.scents?.let { lastScents = it }
         for (fed in input.fed) bodies[fed.creature]?.takeIf { it.owned }?.let { it.eaten += fed.mg }
         // Ghost food nobody has mentioned for a second is gone (eaten, or out of sight).
-        food.entries.removeAll { (_, f) -> !f.owned && time - f.seen > 1.0 }
+        // As the engine does: another device's food not heard of for 2 s is gone.
+        food.entries.removeAll { (_, f) -> !f.owned && time - f.seen > 2.0 }
         val out = SimOutput(
             owned = bodies.filter { it.value.owned }.map { (id, b) -> state(id, b) },
             released = released,
@@ -211,6 +212,15 @@ class FakeSim(
     fun ledgerNow(): FoodLedger = ledger.copy(inWater = food.values.filter { it.owned }.sumOf { it.mass.toDouble() })
 
     fun ownedCount(): Int = bodies.values.count { it.owned }
+
+    /** Its device left the lagoon (its link broke): it simulates nothing from now on. */
+    fun stop() {
+        frozen = true
+        for ((id, b) in bodies) if (b.owned) {
+            b.owned = false
+            monitor.release(id, name)
+        }
+    }
     fun eatenByCreatures(): Double = bodies.values.filter { it.owned }.sumOf { it.eaten.toDouble() }
 
     private fun state(id: EntityId, b: Body) = NetCreature(id, b.x, b.y, b.z, b.heading, b.speed, hunger = b.hunger, eatenMg = b.eaten)
@@ -228,6 +238,8 @@ class Device(val link: Link, val sim: FakeSim, var clockOffsetS: Double) {
     var shared: SharedTank? = null
     val events = ArrayList<ShareEvent>()
     var job: Job? = null
+    /** The key the host let it in with. */
+    var joinKey = 0L
 }
 
 /**
@@ -274,12 +286,36 @@ class FakeLagoon(
             val d = Device(link, FakeSim("dev$i", i, tank, monitor, 100 + i), clockOffsetS = 1000.0 * i + 0.37 * i)
             devices += d
             val join = SharedTank.requestJoin(link, screens[i], 5_000, brings(i)) ?: error("dev$i got no answer")
+            d.joinKey = join.key
             val s = TankSession(join.scene, link, Random(10 + i))
             d.session = s
             d.shared = SharedTank(s, link, d.sim, { now(d) }, join.layout, join.owners, config) { d.events += it }
             d.job = scope.launch { d.shared!!.run() }
             drive(d)
         }
+    }
+
+    /**
+     * Device [i]'s link breaks, and it joins again at once under a new slot,
+     * as the app does: its old self stops (simulating nothing), and it shows
+     * its key ([withKey]) and brings [brings] of its own lagoon again.
+     */
+    suspend fun rejoin(i: Int, brings: Visitors?, withKey: Boolean = true) {
+        val old = devices[i]
+        old.job?.cancel()
+        (old.link as? FakeLink)?.let { net!!.drop(it) }
+        old.sim.stop()
+        old.session = null
+        val link = net!!.join("dev${i}b")
+        val d = Device(link, FakeSim("dev${i}b", link.self.slot, tank, monitor, 200 + i), old.clockOffsetS)
+        val join = SharedTank.requestJoin(link, screens[i], 5_000, brings, if (withKey) old.joinKey else 0) ?: error("dev$i got no answer again")
+        d.joinKey = join.key
+        val s = TankSession(join.scene, link, Random(20 + i))
+        d.session = s
+        d.shared = SharedTank(s, link, d.sim, { now(d) }, join.layout, join.owners, config) { d.events += it }
+        d.job = scope.launch { d.shared!!.run() }
+        devices[i] = d
+        drive(d)
     }
 
     private fun drive(d: Device) {

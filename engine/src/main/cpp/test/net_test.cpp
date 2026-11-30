@@ -272,9 +272,28 @@ TEST(Shared, AnotherDevicesFoodIsForgottenWhenNobodySpeaksOfIt) {
     tellFood(a, b);
     EXPECT_EQ(b.food().size(), 5u);
     EXPECT_EQ(b.foodMass(), 0.0) << "not b's to account for";
-    for (int s = 0; s < 60 * 2; s++) b.step(kDt);
+    for (int s = 0; s < 60 * 3; s++) b.step(kDt);
     EXPECT_TRUE(b.food().empty());
     EXPECT_EQ(b.ledger().decomposed, 0.0);
+}
+
+TEST(Shared, AnotherDevicesFoodStaysWhileItsOwnerSpeaksOfItEvenSlowly) {
+    // A narrow link slows every device down: the owner then tells of its food only every 0.8 s,
+    // and a link that fell behind delivers in bursts, up to 1.5 s apart.
+    World a = lagoon(18), b = lagoon(19);
+    a.setFoodSlot(1);
+    a.dropFood(Vec2(100, 100), FoodKind::Pellet, 3);
+    const int gaps[] = {48, 90, 6, 48, 90, 6};
+    int next = 0, k = 0;
+    for (int s = 0; s < 60 * 6; s++) {
+        a.step(kDt);
+        b.step(kDt);
+        if (s == next) {
+            tellFood(a, b, 0.3f);
+            next += gaps[k++ % 6];
+        }
+        ASSERT_EQ(b.food().size(), a.food().size()) << "forgotten between two words, at step " << s;
+    }
 }
 
 TEST(Shared, FishFollowTheScentOfFoodOnAnotherScreen) {

@@ -41,7 +41,35 @@ data class NetCreature(
         stateTimer = r2(stateTimer), hunger = r3(hunger), cover = r3(cover), rest = r3(rest), alarm = r3(alarm),
         tx = r2(tx), ty = r2(ty), tz = r2(tz), eatenMg = r2(eatenMg), startle = r2(startle),
     )
+
+    /** Only where it is and how it moves, rounded: what changes from one tick to the next. */
+    fun pose(): NetPose = NetPose(id, r2(x), r2(y), r2(z), r3(heading), r2(speed), r2(vz), behavior)
+
+    /**
+     * This state (heard at [heardAt]) moved on to [p], heard at [poseAt]: where it is and how it
+     * moves from the pose, the rest from here, its behaviour's timer run down meanwhile.
+     */
+    fun withPose(p: NetPose, heardAt: Double, poseAt: Double): NetCreature = copy(
+        x = p.x, y = p.y, z = p.z, heading = p.heading, speed = p.speed, vz = p.vz, behavior = p.behavior,
+        stateTimer = (stateTimer - (poseAt - heardAt).toFloat().coerceAtLeast(0f)).coerceAtLeast(0f),
+    )
 }
+
+/**
+ * A creature's pose, sent between its full states: about half the bytes. A
+ * device that has not had a full state of it yet waits for the next one.
+ */
+@Serializable
+data class NetPose(
+    @SerialName("i") val id: EntityId,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    @SerialName("h") val heading: Float,
+    @SerialName("s") val speed: Float,
+    val vz: Float = 0f,
+    @SerialName("b") val behavior: Int = 0,
+)
 
 /** A piece of food as its owner sends it. Ids carry the slot of the device that made it. */
 @Serializable

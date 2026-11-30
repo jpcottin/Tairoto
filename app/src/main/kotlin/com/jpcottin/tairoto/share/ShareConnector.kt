@@ -67,6 +67,10 @@ interface ShareConnection {
     /** Bytes received and sent so far, for logs (Bluetooth carries far less than Wi-Fi). */
     val bytesIn: Long get() = 0
     val bytesOut: Long get() = 0
+    /** Messages waiting to go out on this device's link, and (hosting nearby) the most waiting for any one guest. */
+    val queued: Int get() = 0
+    val relayBacklog: Int get() = 0
+    val sentByKind: Map<String, Long> get() = emptyMap()
     fun close()
 }
 

@@ -230,14 +230,16 @@ class TankSession(
      * (theirs may be taken), each place moved by [place] (from the middle of
      * that device's screen to the table), decorations turned by [turnRad],
      * and marked as [home]'s, as many as there is room for. Not sent: the
-     * host says it with the lagoon it welcomes the device with.
+     * host says it with the lagoon it welcomes the device with. What is
+     * [leaving]'s (going home, the removals already said) makes room.
      */
-    fun visitorsFrom(v: Visitors, home: DeviceId, place: (Vec2) -> Vec2, turnRad: Float): Visitors {
+    fun visitorsFrom(v: Visitors, home: DeviceId, place: (Vec2) -> Vec2, turnRad: Float, leaving: DeviceId? = null): Visitors {
         val cur = sceneState.value
         val size = cur.size
         fun inside(p: Vec2, margin: Float) = Vec2(p.x.coerceIn(margin, size.widthMm - margin), p.y.coerceIn(margin, size.heightMm - margin))
-        val roomC = (TankScene.MAX_CREATURES - cur.creatures.size - pendingSpawns.size).coerceAtLeast(0)
-        val roomD = (TankScene.MAX_DECOR - cur.decor.size).coerceAtLeast(0)
+        val staying = cur.creatures.count { leaving == null || it.home != leaving.slot }
+        val roomC = (TankScene.MAX_CREATURES - staying - pendingSpawns.size).coerceAtLeast(0)
+        val roomD = (TankScene.MAX_DECOR - cur.decor.count { leaving == null || it.home != leaving.slot }).coerceAtLeast(0)
         // A drawn fish comes only with its drawing, and only while there is room for one more.
         val brought = v.skins.filter { it.isIntact }.associateBy { it.id }
         var withSkins = cur

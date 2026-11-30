@@ -73,7 +73,7 @@ class AndroidShareConnector(context: Context) : ShareConnector {
                 } catch (e: Exception) {
                     null
                 }
-                relayConnection(link) {
+                relayConnection(link, server) {
                     registration?.let { runCatching { nsd?.unregisterService(it) } }
                     runCatching { overBluetooth.close() }
                     runCatching { overWifiDirect?.close() }
@@ -154,11 +154,14 @@ class AndroidShareConnector(context: Context) : ShareConnector {
         }
     }
 
-    private fun relayConnection(link: RelayLink, onClose: () -> Unit = {}) = object : ShareConnection {
+    private fun relayConnection(link: RelayLink, server: RelayServer? = null, onClose: () -> Unit = {}) = object : ShareConnection {
         override val link: Link = link
         override val ended: Flow<String> = link.state.filterIsInstance<LinkState.Closed>().map { it.reason }.take(1)
         override val bytesIn: Long get() = link.bytesIn
         override val bytesOut: Long get() = link.bytesOut
+        override val queued: Int get() = link.queued
+        override val relayBacklog: Int get() = server?.backlog() ?: 0
+        override val sentByKind: Map<String, Long> get() = link.sentByKind
         override fun close() {
             link.close()
             onClose()

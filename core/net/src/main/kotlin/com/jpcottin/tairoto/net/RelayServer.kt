@@ -68,6 +68,7 @@ class RelayServer(
         @Volatile var open = true
         /** Frames handed to [send] and not yet flushed onto the wire (taken off [out] is not sent yet). */
         private val unsent = java.util.concurrent.atomic.AtomicInteger(0)
+        val backlog: Int get() = unsent.get()
 
         private val writer = Thread({ writeLoop() }, "relay-write").apply { isDaemon = true }
 
@@ -102,7 +103,8 @@ class RelayServer(
                     unsent.addAndGet(-n)
                 }
             } catch (e: IOException) {
-                // The other end went away; the reader notices too.
+                // The other end went away; the reader notices too. Said, for when a link drops.
+                if (open) log("connection ${pipe.label}: could not send: ${e.message}")
             } finally {
                 close()
             }
@@ -241,6 +243,9 @@ class RelayServer(
         others.forEach { it.send(down) }
         if (ended) others.forEach { it.closeSoon() }
     }
+
+    /** The most frames waiting to go out to any one device: how far the slowest link has fallen behind. */
+    fun backlog(): Int = synchronized(lock) { sessions.values.flatMap { it.members.values } }.maxOfOrNull { it.backlog } ?: 0
 
     /** The sessions and how many devices are in each, for the console and for tests. */
     fun sessions(): Map<String, Int> = synchronized(lock) { sessions.mapValues { it.value.members.size } }

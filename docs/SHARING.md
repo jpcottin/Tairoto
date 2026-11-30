@@ -139,14 +139,15 @@ millimetre and angles to a thousandth of a radian before they go out.
 
 | Group | Message | From → to | Says |
 |---|---|---|---|
-| Joining | `hello` | guest → host | my screen (mm, bezel) and what I bring of my own lagoon |
-| | `join` | host → guest | the lagoon as it is now, who owns what, where every screen lies, the host's time |
+| Joining | `hello` | guest → host | my screen (mm, bezel), what I bring of my own lagoon, and, joining again, the key I had (`was`) |
+| | `join` | host → guest | the lagoon as it is now, who owns what, where every screen lies, the host's time, and your key (`k`) |
 | | `layout` | host → all | where every screen lies now |
 | | `bye` | guest → host | I am leaving; I have stopped simulating |
 | | `gone` | host → guest | I gave up on you; your creatures were taken over |
-| Time | `ping` | guest → host | my time; also renews my lease; and whether my lease has run out |
-| | `pong` | host → guest | your time back, and mine |
-| Motion | `states` | owner → near screens | the creatures I simulate, at shared time `ts` |
+| Time | `ping` | guest → host | my time; also renews my lease; whether my lease has run out; how long my last ping took (`r`) |
+| | `pong` | host → guest | your time back, and mine; and the pace to keep (`p`) |
+| Motion | `states` | owner → near screens | the creatures I simulate, in full, at shared time `ts` |
+| | `poses` | owner → near screens | between two `states`: only where they are and how they move |
 | Ownership | `handoff` | owner → host and receiver | I stopped simulating this at epoch e+1; here is its last state |
 | | `claim` | receiver → host | I take it at epoch e+1 |
 | | `owner` | host → all | it is now this device's, at this epoch |
@@ -214,17 +215,42 @@ flowchart TB
     D --> F[hand food over: food_handoff]
     D --> G[answer bites: fed; send my bites: bite]
     D --> H[decide next hand-overs:<br/>my creatures now on another screen]
-    D --> I[send states: near screens every tick,<br/>everyone every 4th]
+    D --> I[send states: near screens every tick, poses in between,<br/>everyone in full every 4th; food every 3rd; all × pace]
     I --> J[every 4th tick: ping the host]
 ```
 
 `SimInput` is applied in a fixed order: releases, takes, ghosts, food, bites.
 
-**Who hears about what.** A screen hears every tick about the creatures and
-food within 45 mm of it (the *interest* margin), and about everything every
-fourth tick. When more than one screen wants news, the states go out **once
-as a broadcast** and the relay fans them out: a device's own link is the
-narrow part (Bluetooth), the relay's are not. Scents go every eighth tick.
+**Who hears about what.** A screen hears every tick about the creatures
+within 45 mm of it (the *interest* margin), and about everything, in full,
+every fourth tick; in between, only their `poses` (where they are and how
+they move: about half the bytes), merged into the last full state. Food
+within the margin goes every third tick: it drifts slowly and is
+dead-reckoned between. When more than one screen wants news, states and
+food go out **once as a broadcast** and the relay fans them out: a device's
+own link is the narrow part (Bluetooth), the relay's are not. Scents go every
+eighth tick.
+
+**Keeping a narrow link from falling behind (pace).** A Bluetooth link
+carries some 20 kB/s between emulators. When more goes in than comes out,
+the delay grows in the Bluetooth stack's buffers, below the app, until pings
+come back too late and the device is given up on. So every guest says, in
+its `ping`, how long its last one took; when any is slower than 350 ms, the
+host doubles the **pace** (1, 2, then 4) in its `pong`s, and every device then
+sends states, food and scents that many times less often, until all pings
+are back under 150 ms for 4 s. Pings, hand-overs, bites and food changing
+hands are never slowed down. Another device's food is forgotten after 2 s
+without news, longer than the slowest pace leaves between two words.
+
+```mermaid
+flowchart LR
+    G[guest: ping says how long the last one took] --> H{host: slowest ping in the last 3 s}
+    H -->|over 350 ms| U[pace × 2, up to 4]
+    H -->|under 150 ms for 4 s| D[pace ÷ 2, down to 1]
+    U --> P[every pong carries the pace]
+    D --> P
+    P --> S[every device: states, food and scents every pace-th time]
+```
 
 ## Ownership: one creature, one simulator
 
@@ -464,6 +490,14 @@ says `bye`. The host takes its creatures over at once (it does not wait out a
 lease, since the device said so), removes its screen from the layout, and
 sends the creatures and decorations it brought home with it.
 
+**Joining again.** A guest whose link broke (Bluetooth does drop) goes home
+and tries to join again. Its `join` gave it a key, a random number only it
+and the host know; it shows that key in its new `hello`. One device runs one
+share, so the host knows its old self has stopped: it lets that one go at
+once, as on a `bye`, instead of waiting out `lostS`, and what it brought goes
+home first, so that all of it comes back with the device, even into a full
+lagoon. A key the host never gave lets nobody go.
+
 ## Numbers
 
 | | | In `ShareConfig` |
@@ -472,6 +506,9 @@ sends the creatures and decorations it brought home with it.
 | Everything to everyone | every 4th tick | `farEveryTicks` |
 | Ping (and lease renewal) | every 4th tick | `pingEveryTicks` |
 | Scent | every 8th tick | `scentEveryTicks` |
+| Food near another screen | every 3rd tick | `foodEveryTicks` |
+| Slower, while a ping takes longer than | 350 ms: pace ×2, up to ×4 | `slowRttS`, `maxPace` |
+| Back to full speed once pings take less than | 150 ms, for 4 s | `easyRttS` |
 | Interest margin around a screen | 45 mm | `interestMm` |
 | Inside the next screen before a hand-over | 3 mm | `insetMm` |
 | An unclaimed offer is cancelled after | 0.5 s | `handoffTimeoutS` |
@@ -481,9 +518,11 @@ sends the creatures and decorations it brought home with it.
 | A finger leaving and entering is one swipe within | 0.5 s, plus each device's clock uncertainty (≤ 1 s) | `swipePairS` |
 | Ghost pull time constant | 80 ms | `net.cpp` |
 | News aged at most | 0.6 s | `net.cpp` |
+| Another device's food forgotten after | 2 s without news | `feeding.cpp` |
 
-On the wire, a feeding frenzy has the busiest screen sending some
-30–40 kB/s after compression.
+On the wire, a feeding frenzy has the busiest screen sending some 20–25 kB/s
+after compression (it was 30–65 kB/s, nine tenths of it food, before food
+was sent once to all, every third tick).
 
 ## Testing it
 
@@ -493,14 +532,22 @@ On the wire, a feeding frenzy has the busiest screen sending some
   both: a fish changes hands exactly once (three screens, sixty fish, a
   jittery network; a network that keeps breaking and mending), a device cut
   off stops simulating before the host takes over, food drifting and eaten
-  across screens is never lost or doubled.
+  across screens is never lost or doubled. With `bytesPerS`, the
+  `FakeNetwork` is a narrow star like Bluetooth (each guest one link to the
+  host, a set number of bytes a second each way, what does not fit waits): a
+  feeding frenzy there drops no device, the pace rises and falls again, and a
+  device that joins again with its key is let go at once.
 - **`scripts/share-e2e.sh`**: three emulators through a relay on the
   computer (or nearby, `VIA=wifi` or `VIA=bluetooth`), a feeding frenzy on the
   middle screen, then checks from every device's log (`files/net-log.jsonl`,
   one JSON line per hand-over, in debug builds): no creature simulated by two
   devices at once, none unsimulated longer than 1.5 s while changing hands,
-  every milligram of food accounted for, every screen drawing the host's
-  floor.
+  no device the host had to give up on, every milligram of food accounted
+  for, every screen drawing the host's floor. Each device's `status` line
+  (every 2 s) has the bytes in and out, the round trip, the frames waiting on
+  its link, and the bytes sent by kind of message (`sentBy`); when a link
+  closes, `ended` says why, and the app's connection log is kept beside it
+  (`*-share.txt`).
 - **`scripts/arrange-e2e.sh`**: a real finger swiped across two emulators
   (`adb input`), checking that the host laid the screens side by side.
 
