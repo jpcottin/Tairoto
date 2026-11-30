@@ -523,3 +523,36 @@ TEST(Mesh, ADrawnFishRollsOverToShowItsOtherSideWhenItTurnsAround) {
     fresh.build(w, turned, m);
     EXPECT_FLOAT_EQ(1.0f, drawnLook(m, c).side);
 }
+
+TEST(Mesh, ASharksPectoralsSpanAboutAThirdOfItsLength) {
+    // Carcharhinus melanopterus seen from above: the pectorals reach about 30% of the
+    // length tip to tip (they were 43%, long paddles).
+    World w;
+    w.setTank({300, 400, 110});
+    w.setSeed(9);
+    SpeciesParams sp = SpeciesParams::greenChromis();
+    sp.schooling = 0; sp.bodyWidth = 0.15f; sp.turnRate = 1.1f; sp.cruiseBl = 0.45f; sp.burstBl = 2.0f;
+    w.spawn(1, Visual::BlacktipReefShark, Locomotion::Swim, sp, 120, 3, Vec3(150, 200, 50));
+    Mesh m;
+    float widest = 0, narrowest = 1e9f;
+    for (int s = 0; s < 600; s++) {
+        w.step(1.0f / 60.0f);
+        if (s % 20) continue;
+        MeshBuilder().build(w, cameraOver(w), m);
+        const Creature& c = *w.find(1);
+        Vec2 side = perp(fromAngle(c.heading));
+        float lo = 1e9f, hi = -1e9f;
+        for (auto& v : m.vertices) {
+            if (visualOf(v) != 17 || partOf(v) != kPartPectoralFin) continue;
+            float y = dot(Vec2(v.x, v.y) - c.joint[3], side);
+            lo = std::min(lo, y);
+            hi = std::max(hi, y);
+        }
+        ASSERT_LT(lo, 0.0f);
+        ASSERT_GT(hi, 0.0f);
+        widest = std::max(widest, hi - lo);
+        narrowest = std::min(narrowest, hi - lo);
+    }
+    EXPECT_LT(widest, 0.34f * 120);
+    EXPECT_GT(narrowest, 0.25f * 120);
+}
