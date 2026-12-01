@@ -1,6 +1,8 @@
 package com.jpcottin.tairoto
 
 import android.content.pm.ActivityInfo
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -44,6 +46,18 @@ class TankAppTest {
             compose.onNodeWithTag(TankTags.TITLE).assertIsDisplayed()
             compose.onNodeWithTag(TankTags.ADD).assertIsDisplayed()
             compose.onNodeWithTag(TankTags.SETTINGS).assertIsDisplayed()
+        }
+    }
+
+    @Test fun theLagoonKeepsTheScreenOn() {
+        AppLauncher.launch().use { scenario ->
+            compose.waitForTag(TankTags.TITLE)
+            compose.waitForIdle()
+            scenario.onActivity { activity ->
+                // The window keeps the screen on while any view attached to it asks to.
+                fun asks(v: View): Boolean = v.keepScreenOn || (v is ViewGroup && (0 until v.childCount).any { asks(v.getChildAt(it)) })
+                assertTrue("the lagoon keeps the screen on", asks(activity.window.decorView))
+            }
         }
     }
 
