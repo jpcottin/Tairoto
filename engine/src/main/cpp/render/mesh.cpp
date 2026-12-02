@@ -352,8 +352,14 @@ void MeshBuilder::fish(const Creature& c, Mesh& m) {
                 p += fromAngle(ang) * (finLen / (rows - 1));
             }
             cl[r] = p;
-            // A shark's tail, seen from above, is a narrow blade (its lobes stand up and down).
-            hw[r] = lerp(half[kJ - 1] * 0.9f, L * (c.visual == Visual::BlacktipReefShark ? 0.06f : 0.15f), std::pow(t, 0.75f));
+            if (c.visual == Visual::BlacktipReefShark) {
+                // A shark's tail stands upright, its lobes up and down: from above, only the
+                // edge of the blade shows, a little narrower than the peduncle, to a point.
+                const float edge[rows] = {0.9f, 0.7f, 0.5f, 0.1f};
+                hw[r] = half[kJ - 1] * edge[r];
+            } else {
+                hw[r] = lerp(half[kJ - 1] * 0.9f, L * 0.15f, std::pow(t, 0.75f));
+            }
             uu[r] = t;
             fr[r] = ang + kPi;  // keep the frame pointing forward like the body
         }

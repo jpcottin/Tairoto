@@ -199,7 +199,9 @@ vec4 fishBody(Lit l, float caustic) {
     vec2 cell = fract(sc) - 0.5;
     float rim = smoothstep(0.32, 0.5, length(cell));
     base *= 1.0 - rim * 0.12 * f.scales;
-    float glitter = step(0.86, hash12(floor(sc) + vSeed * 13.0)) * pow(ndh, 24.0) * 1.6 * (1.0 - smoothstep(0.22, 0.42, length(cell)));
+    // Glitter comes from scales: a skin without them (a shark's) has none.
+    float glitter = step(0.86, hash12(floor(sc) + vSeed * 13.0)) * pow(ndh, 24.0) * 1.6 * (1.0 - smoothstep(0.22, 0.42, length(cell)))
+        * step(0.001, f.scales);
 
     float diffuse = max(dot(n, normalize(F.sun.xyz)), 0.0);
     vec3 color = base * (l.sun * diffuse + l.ambient);
@@ -209,8 +211,17 @@ vec4 fishBody(Lit l, float caustic) {
 
     // Eyes at the sides of the head: black pupil, a ring, a highlight.
     vec2 e = vec2((u - 0.085) / 0.04, (av - 0.62) / 0.3);
+    if (vVisual == 17) {
+        // A shark's eyes are small, set back along the snout and on the very sides of the
+        // head: from above, a dark sliver at the edge, with no bright ring.
+        e = vec2((u - 0.115) / 0.018, (av - 0.86) / 0.1);
+    }
     float eye = length(e);
-    if (eye < 1.0) {
+    if (vVisual == 17 && eye < 1.0) {
+        vec3 dark = srgb(vec3(0.05, 0.06, 0.05)) * (l.sun * 0.4 + l.ambient);
+        float hl = smoothstep(0.3, 0.0, length(e - vec2(-0.35, -0.3 * sign(v))));
+        color = mix(color, dark + hl * 0.5, smoothstep(1.0, 0.7, eye));
+    } else if (eye < 1.0) {
         vec3 ring = vVisual == 8 ? srgb(vec3(0.9, 0.75, 0.2)) : (vVisual == 7 ? srgb(vec3(0.3, 0.3, 0.25)) : srgb(vec3(0.72, 0.6, 0.25)));
         vec3 irisC = mix(srgb(vec3(0.02, 0.03, 0.03)), ring, smoothstep(0.5, 0.85, eye));
         float hl = smoothstep(0.35, 0.0, length(e - vec2(-0.3, -0.35 * sign(v))));
