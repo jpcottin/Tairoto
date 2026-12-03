@@ -532,7 +532,7 @@ TEST(Mesh, ASharksPectoralsSpanAboutAThirdOfItsLength) {
     w.setSeed(9);
     SpeciesParams sp = SpeciesParams::greenChromis();
     sp.schooling = 0; sp.bodyWidth = 0.15f; sp.turnRate = 1.1f; sp.cruiseBl = 0.45f; sp.burstBl = 2.0f;
-    w.spawn(1, Visual::BlacktipReefShark, Locomotion::Swim, sp, 66, 3, Vec3(150, 200, 50));
+    w.spawn(1, Visual::BlacktipReefShark, Locomotion::Swim, sp, 120, 3, Vec3(150, 200, 50));
     Mesh m;
     float widest = 0, narrowest = 1e9f;
     for (int s = 0; s < 600; s++) {
@@ -553,8 +553,8 @@ TEST(Mesh, ASharksPectoralsSpanAboutAThirdOfItsLength) {
         widest = std::max(widest, hi - lo);
         narrowest = std::min(narrowest, hi - lo);
     }
-    EXPECT_LT(widest, 0.34f * 66);
-    EXPECT_GT(narrowest, 0.25f * 66);
+    EXPECT_LT(widest, 0.34f * 120);
+    EXPECT_GT(narrowest, 0.25f * 120);
 }
 
 TEST(Mesh, ASharksTailIsANarrowBladeFromAbove) {
@@ -565,7 +565,7 @@ TEST(Mesh, ASharksTailIsANarrowBladeFromAbove) {
     w.setSeed(9);
     SpeciesParams sp = SpeciesParams::greenChromis();
     sp.schooling = 0; sp.bodyWidth = 0.15f; sp.turnRate = 1.1f; sp.cruiseBl = 0.45f; sp.burstBl = 2.0f;
-    w.spawn(1, Visual::BlacktipReefShark, Locomotion::Swim, sp, 66, 3, Vec3(150, 200, 50));
+    w.spawn(1, Visual::BlacktipReefShark, Locomotion::Swim, sp, 120, 3, Vec3(150, 200, 50));
     Mesh m;
     for (int s = 0; s < 600; s += 20) {
         for (int k = 0; k < 20; k++) w.step(1.0f / 60.0f);
@@ -579,7 +579,7 @@ TEST(Mesh, ASharksTailIsANarrowBladeFromAbove) {
             rows.push_back(length(Vec2(a.x, a.y) - Vec2(b.x, b.y)));
         }
         ASSERT_EQ(4u, rows.size());
-        for (float wd : rows) EXPECT_LT(wd, 0.04f * 66);
+        for (float wd : rows) EXPECT_LT(wd, 0.04f * 120);
         EXPECT_LT(rows.back(), 0.3f * rows.front());
     }
 }

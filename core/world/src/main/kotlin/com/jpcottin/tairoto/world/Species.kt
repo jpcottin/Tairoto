@@ -451,9 +451,7 @@ object SpeciesCatalog {
         tankType = TankType.REEF,
         locomotion = Locomotion.SWIM,
         visualId = 17,
-        // Scaled like the turtle (about 1 m long, drawn 48-60 mm): a 1.2-1.6 m blacktip is drawn
-        // 60-72 mm, longer than the turtle but slender, so no bigger to the eye.
-        lengthMm = 60f..72f,
+        lengthMm = 110f..130f,
         cruiseBodyLengthsPerS = 0.45f,
         burstBodyLengthsPerS = 2.0f,
         depthBand = 0.35f..0.8f,
@@ -465,10 +463,10 @@ object SpeciesCatalog {
         smell = 1.4f,
         biteMg = 3f,
         messiness = 0.4f,
-        stomachMg = 40f,
+        stomachMg = 60f,
         hungerPerSecond = 1f / 240f,
         bottomFeeder = false,
-        // Not in a new lagoon: it is released on purpose, from the list.
+        // Not in a new lagoon: at its size it fills a small screen. It is released from the list.
         defaultCount = 0,
         addBatch = 1,
     )

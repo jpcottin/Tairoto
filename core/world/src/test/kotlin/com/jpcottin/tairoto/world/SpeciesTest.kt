@@ -122,13 +122,9 @@ class SpeciesTest {
         assertTrue(SpeciesCatalog.ScissortailSergeant.depthBand.endInclusive < SpeciesCatalog.YellowstripeGoatfish.depthBand.start)
     }
 
-    @Test fun `a shark is drawn to the turtle's scale and does not start in the lagoon`() {
+    @Test fun `a shark does not start in the lagoon but can be released`() {
         val shark = SpeciesCatalog.BlacktipReefShark
-        val turtle = SpeciesCatalog.GreenSeaTurtle
-        // Real ones: a blacktip 1.2-1.6 m, a green turtle about 1 m.
-        assertTrue(shark.lengthMm.endInclusive <= turtle.lengthMm.endInclusive * 1.3f)
-        assertTrue(shark.lengthMm.start >= turtle.lengthMm.start)
         assertEquals(0, shark.defaultCount)
-        assertTrue(shark in SpeciesCatalog.all) // still released from the list
+        assertTrue(shark in SpeciesCatalog.all)
     }
 }
