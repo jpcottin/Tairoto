@@ -46,10 +46,12 @@ source is noted next to each species in `Species.kt`.
   five schools of small fish — ʻatoti (green chromis), manini (convict surgeonfish),
   taape (bluestripe snapper), ʻouma (yellowstripe goatfish, with its barbels) and
   mamo (scissortail sergeant) — a pair of paraharaha (raccoon butterflyfish),
-  a maʻo mauri (blacktip reef shark) on its slow patrol, the honu (green sea turtle), the fai manu
+  the honu (green sea turtle), the fai manu
   (ocellated eagle ray) that flaps, glides and buries itself in the sand, the feʻe
   (day octopus) that walks on soft arms, camouflages, inks and jets away, and the
-  uʻa (hermit crab) that steps on planted feet and hides in its shell.
+  uʻa (hermit crab) that steps on planted feet and hides in its shell. A maʻo
+  mauri (blacktip reef shark) on its slow patrol is not in a new lagoon: release
+  it from the list.
 - **A lagoon floor to arrange**, each piece by its Tahitian name (sources in
   `Decor.kt`): toʻa (a Porites coral head, knobbly, with Christmas tree worms),
   toʻapū (branching Acropora coral), pahua (the giant clam, its mantle blue,

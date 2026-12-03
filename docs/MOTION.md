@@ -21,7 +21,7 @@ food, `current.cpp` for the water). How the bodies are then drawn is in
 
 - **Real units.** Millimetres, seconds, milligrams of food. Speeds are in body
   lengths per second, as biologists measure them, so a 25 mm manini and a
-  120 mm shark each move at their own scale.
+  66 mm shark each move at their own scale.
 - **A fixed step.** The world advances in steps of 1/120 s, however fast frames
   come (see [ARCHITECTURE.md](ARCHITECTURE.md#one-frame)), so behaviour does
   not depend on the device.
