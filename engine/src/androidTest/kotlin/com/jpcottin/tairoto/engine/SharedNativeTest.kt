@@ -56,6 +56,22 @@ class SharedNativeTest {
         }
     }
 
+    @Test fun whenTheLeaseRunsOutTheSimulationLetsGoByItself() {
+        // A lease of 0.3 s, then no exchange for 0.5 s: as when the app's other threads stall.
+        var out = a.exchange(SimInput(leaseUntilS = System.nanoTime() / 1e9 + 0.3))
+        assertEquals(6, out.owned.size)
+        a.stepForTest(0.1f)
+        assertEquals("still within the lease", 6, a.exchange(SimInput(leaseUntilS = System.nanoTime() / 1e9 + 0.3)).owned.size)
+        Thread.sleep(500)
+        a.stepForTest(1f / 15f)
+        out = a.exchange(SimInput(leaseUntilS = Double.NEGATIVE_INFINITY))
+        assertEquals("let go by itself", 0, out.owned.size)
+        assertEquals("handed back at the next exchange", fish.map { it.id }.toSet(), out.released.map { it.id }.toSet())
+        // A lease again: taken back.
+        out = a.exchange(SimInput(take = fish.map { Take(it.id, null) }))
+        assertEquals(6, out.owned.size)
+    }
+
     @Test fun ghostsFollowTheirOwnerThroughTheBridge() {
         val out = a.exchange(SimInput())
         assertEquals(fish.map { it.id }.toSet(), out.owned.map { it.id }.toSet())

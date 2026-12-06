@@ -11,6 +11,8 @@
 
 namespace dt {
 namespace {
+// CLOCK_MONOTONIC (libc++'s steady_clock on Android), the clock System.nanoTime reads: a lease's end
+// (NetIn::leaseUntilNs) comes from Kotlin in it.
 int64_t nowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
         .count();
@@ -150,6 +152,10 @@ void Engine::setFoodSlot(int slot) { post([this, slot] { world_.setFoodSlot(slot
 NetOut Engine::exchange(const NetIn& in) {
     NetOut out;
     runOnThread([this, &in, &out] {
+        // Released when the lease ran out, before this exchange: handed back now.
+        enforceLease();
+        out.released.swap(lapsed_);
+        leaseUntilNs_ = in.leaseUntilNs;
         for (int64_t id : in.release) {
             NetState last;
             if (world_.release(id, &last)) out.released.push_back(last);
@@ -220,8 +226,23 @@ void Engine::dropFood(Vec2 world, int kind, int count) {
 void Engine::stepForTest(float seconds) {
     runOnThread([this, seconds] {
         int steps = (int)(seconds * 60.0f + 0.5f);
-        for (int i = 0; i < steps; i++) world_.step(1.0f / 60.0f);
+        for (int i = 0; i < steps; i++) {
+            enforceLease();
+            world_.step(1.0f / 60.0f);
+        }
     });
+}
+
+void Engine::enforceLease() {
+    if (leaseUntilNs_ == INT64_MAX || nowNs() < leaseUntilNs_) return;
+    std::vector<int64_t> mine;
+    for (const Creature& c : world_.creatures())
+        if (!c.ghost) mine.push_back(c.id);
+    for (int64_t id : mine) {
+        NetState last;
+        if (world_.release(id, &last)) lapsed_.push_back(last);
+    }
+    if (!mine.empty()) DT_LOGW("the lease ran out between exchanges: released %zu creatures", mine.size());
 }
 
 EngineStats Engine::stats() {
@@ -322,6 +343,7 @@ void Engine::frame() {
     }
     lastFrameNs_ = start;
 
+    enforceLease();
     world_.step(dt);
     camera_.outSize = Vec2((float)renderer_->width(), (float)renderer_->height());
     playSounds();

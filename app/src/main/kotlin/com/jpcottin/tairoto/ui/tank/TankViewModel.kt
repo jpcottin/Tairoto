@@ -78,6 +78,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.random.Random
@@ -251,6 +253,15 @@ class TankViewModel(
     },
 ) : ViewModel() {
 
+    /**
+     * Where a shared lagoon runs: its session and its SharedTank, one coroutine
+     * at a time, off the main thread. A main thread held up (Android waits on
+     * its render thread, a long first frame) must not stop the pings that keep
+     * this device in the lagoon. A solo lagoon has no network and stays on the
+     * main thread. Every call into a shared lagoon's session goes through here.
+     */
+    private val shareThread = background.limitedParallelism(1)
+
     private val state = MutableStateFlow(TankUiState(hintVisible = options.hints))
     val ui: StateFlow<TankUiState> = state.asStateFlow()
 
@@ -276,7 +287,8 @@ class TankViewModel(
     private var sessionJob: Job? = null
     private var shareJob: Job? = null
     private var connection: ShareConnection? = null
-    private var shared: SharedTank? = null
+    // Read from the shared lagoon's own thread too (its events are logged there).
+    @Volatile private var shared: SharedTank? = null
     private var role: ShareRole? = null
     private var screenMm: ScreenMm? = null
     private var autoShared = false
@@ -345,7 +357,7 @@ class TankViewModel(
         val sh = shared
         if (sh != null) {
             // Shared: the table's layout sets the tank and where this screen looks.
-            viewModelScope.launch { sh.screenChanged(screen) }
+            viewModelScope.launch(shareThread) { sh.screenChanged(screen) }
             applySharedCamera(sh.layout.value)
             return
         }
@@ -391,6 +403,12 @@ class TankViewModel(
         return s
     }
 
+    /** Where the current session's own calls run: the main thread for a solo lagoon, [shareThread] for a shared one. */
+    private var sessionContext: CoroutineContext = EmptyCoroutineContext
+
+    /** Calls into the session where it lives. */
+    private suspend fun <T> onSession(block: suspend () -> T): T = withContext(sessionContext) { block() }
+
     /** A scope whose coroutines are children of [job]: cancelling it stops them all. */
     private fun within(job: Job) = CoroutineScope(viewModelScope.coroutineContext + job)
 
@@ -399,13 +417,14 @@ class TankViewModel(
      * (a loopback, or a shared lagoon's coordinator). Whatever ran for the
      * session before stops.
      */
-    private fun attach(s: TankSession, persist: Boolean, runner: suspend () -> Unit) {
+    private fun attach(s: TankSession, persist: Boolean, context: CoroutineContext = EmptyCoroutineContext, runner: suspend () -> Unit) {
         sessionJob?.cancel()
         val job = SupervisorJob(viewModelScope.coroutineContext[Job])
         sessionJob = job
         session = s
         sync.apply(s.scene.value)
-        within(job).launch { runner() }
+        sessionContext = context
+        within(job).launch(context) { runner() }
         within(job).launch {
             s.scene.collect { sc ->
                 sync.apply(sc)
@@ -499,7 +518,7 @@ class TankViewModel(
         }
         val at = cam.screenToWorld(screenPx, 0f, vp)
         engine.tap(at)
-        shared?.let { sh -> viewModelScope.launch { sh.tapped(at) } }
+        shared?.let { sh -> viewModelScope.launch(shareThread) { sh.tapped(at) } }
         val now = signals.nowMs()
         val previous = lastTap
         if (previous != null && now - previous.first < DOUBLE_TAP_MS && (screenPx - previous.second).length < DOUBLE_TAP_PX) {
@@ -588,12 +607,12 @@ class TankViewModel(
 
     fun undo() {
         val s = session ?: return
-        viewModelScope.launch { s.undo() }
+        viewModelScope.launch { onSession { s.undo() } }
     }
 
     fun redo() {
         val s = session ?: return
-        viewModelScope.launch { s.redo() }
+        viewModelScope.launch { onSession { s.redo() } }
     }
 
     /** Puts a new decoration where the camera is looking, selected, and starts arranging. */
@@ -601,7 +620,7 @@ class TankViewModel(
         val s = session ?: return
         val at = camera?.center ?: s.scene.value.size.center
         viewModelScope.launch {
-            val d = s.placeDecor(kindId, at) ?: return@launch
+            val d = onSession { s.placeDecor(kindId, at) } ?: return@launch
             selected = d.id
             state.update { it.copy(edit = it.edit.copy(active = true, tool = EditTool.MOVE)) }
             refreshSelection()
@@ -648,7 +667,7 @@ class TankViewModel(
         val s = session ?: return
         val at = cam.screenToWorld(screenPx, s.scene.value.size.depthMm, vp) + dragOffset
         val angle = s.scene.value.decor(before.id)?.angle ?: before.angle
-        viewModelScope.launch { s.dragDecor(before.id, at, angle) }
+        viewModelScope.launch { onSession { s.dragDecor(before.id, at, angle) } }
     }
 
     /** Two fingers twisting turn the selected decoration. */
@@ -657,7 +676,7 @@ class TankViewModel(
         val s = session ?: return
         val d = selected?.let { s.scene.value.decor(it) } ?: return
         if (dragBefore == null) dragBefore = d
-        viewModelScope.launch { s.dragDecor(d.id, d.at, d.angle + radians) }
+        viewModelScope.launch { onSession { s.dragDecor(d.id, d.at, d.angle + radians) } }
     }
 
     /** The fingers are off the glass: a drag or a twist becomes one undoable move. */
@@ -667,8 +686,10 @@ class TankViewModel(
         val s = session ?: return
         viewModelScope.launch {
             // After the moves already sent have come back.
-            kotlinx.coroutines.yield()
-            s.endDrag(before)
+            onSession {
+                kotlinx.coroutines.yield()
+                s.endDrag(before)
+            }
         }
     }
 
@@ -677,9 +698,11 @@ class TankViewModel(
         val s = session ?: return
         val d = selected?.let { s.scene.value.decor(it) } ?: return
         viewModelScope.launch {
-            s.dragDecor(d.id, d.at, d.angle + (PI / 6).toFloat())
-            kotlinx.coroutines.yield()
-            s.endDrag(d)
+            onSession {
+                s.dragDecor(d.id, d.at, d.angle + (PI / 6).toFloat())
+                kotlinx.coroutines.yield()
+                s.endDrag(d)
+            }
         }
     }
 
@@ -688,7 +711,7 @@ class TankViewModel(
         val id = selected ?: return
         selected = null
         refreshSelection()
-        viewModelScope.launch { s.removeDecor(id) }
+        viewModelScope.launch { onSession { s.removeDecor(id) } }
     }
 
     /**
@@ -712,7 +735,7 @@ class TankViewModel(
                 if (d <= reach) Triple(c, spec, d / reach) else null
             }.minByOrNull { it.third }
             val caught = best?.let { (c, spec, _) ->
-                if (s.net(c.id, Vec2(c.x, c.y), c.z)) SpeciesCatalog[spec.speciesId]?.displayName ?: "creature" else null
+                if (onSession { s.net(c.id, Vec2(c.x, c.y), c.z) }) SpeciesCatalog[spec.speciesId]?.displayName ?: "creature" else null
             }
             sweeps++
             state.update { it.copy(edit = it.edit.copy(sweep = NetSweep(sweeps, screenPx, radiusPx, caught))) }
@@ -836,10 +859,14 @@ class TankViewModel(
         shared = sh
         role = r
         selected = null
-        // What this device does not simulate arrives as a ghost of another device's.
-        sync.simulatesHere = { sh.shouldSimulate(it) }
+        // Every creature arrives in the engine as a ghost: the shared lagoon's next tick takes over
+        // those this device simulates (it decides that on its own thread, not this one).
+        sync.simulatesHere = { false }
         if (options.trace) sh.trace = { line -> netLog(json("trace", "t" to sh.sharedNow(), "self" to sh.self.slot, "m" to line)) }
-        attach(ns, persist = options.persist && r == ShareRole.HOST) { sh.run() }
+        attach(ns, persist = options.persist && r == ShareRole.HOST, context = shareThread) {
+            logShareStart(sh, ns, r)
+            sh.run()
+        }
         val job = sessionJob!!
         within(job).launch {
             var screens = 0
@@ -894,15 +921,8 @@ class TankViewModel(
                 )
             }
         }
-        if (options.arrange && r == ShareRole.HOST) within(job).launch { sh.setArranging(true) }
+        if (options.arrange && r == ShareRole.HOST) within(job).launch(shareThread) { sh.setArranging(true) }
         within(job).launch { watchIdle() }
-        netLog(json("share", "role" to r.name.lowercase(), "self" to sh.self.slot, "name" to sh.self.name, "t" to sh.sharedNow()))
-        // Who is in the lagoon as it starts here, so a log can account for every one of them.
-        netLog(json("scene", "self" to sh.self.slot, "ids" to RawJson(ns.scene.value.creatures.joinToString(",", "[", "]") { it.id.raw.toString() }),
-                // What this device simulates from the start (a guest's own fish), for the checks across devices.
-                "mine" to RawJson(ns.scene.value.creatures.filter { sh.ownerOf(it.id) == sh.self }.joinToString(",", "[", "]") { it.id.raw.toString() }),
-            ),
-        )
     }
 
     /** The screens on the table; two devices of the same name (two of one model) are told apart by number. */
@@ -963,13 +983,13 @@ class TankViewModel(
     /** Lays [device]'s screen on the table at [center] (mm), turned [turns]: from the map, on any device. */
     fun arrangeScreen(device: DeviceId, center: Vec2, turns: Int) {
         val sh = shared ?: return
-        viewModelScope.launch { sh.arrange(device, center, turns) }
+        viewModelScope.launch(shareThread) { sh.arrange(device, center, turns) }
     }
 
     /** Starts or ends arranging the screens, on every device. */
     fun setArranging(on: Boolean) {
         val sh = shared ?: return
-        viewModelScope.launch { sh.setArranging(on) }
+        viewModelScope.launch(shareThread) { sh.setArranging(on) }
     }
 
     /** A finger began to move from [start]: while arranging, did it come onto this screen over an edge? */
@@ -995,7 +1015,7 @@ class TankViewModel(
         // When the finger was there, not when this device got round to it.
         val agoS = ((signals.nowMs() - atMs).coerceAtLeast(0L)) / 1000.0
         netLog(json("swipe", "self" to sh.self.slot, "t" to sh.sharedNow() - agoS, "ago" to agoS, "edge" to hit.edge.name, "along" to hit.alongPx / pxPerMm, "entering" to entering))
-        viewModelScope.launch { sh.edgeSwipe(hit.edge, hit.alongPx / pxPerMm, entering, agoS) }
+        viewModelScope.launch(shareThread) { sh.edgeSwipe(hit.edge, hit.alongPx / pxPerMm, entering, agoS) }
     }
 
     /** Pixels per mm of glass, as the shared camera draws it (life size). */
@@ -1118,7 +1138,7 @@ class TankViewModel(
         // device's own while the goodbye goes out (the app may go to the background meanwhile).
         if (r == ShareRole.GUEST) session = null
         if (graceful) {
-            runCatching { sh.leave() }
+            runCatching { withContext(shareThread) { sh.leave() } }
             delay(GOODBYE_MS) // the goodbye goes out before the connection closes
         }
         conn?.close()
@@ -1264,6 +1284,17 @@ class TankViewModel(
         }
     }
 
+    /** The first lines of a shared lagoon's log, before it runs (on its own thread: it reads who owns what). */
+    private fun logShareStart(sh: SharedTank, ns: TankSession, r: ShareRole) {
+        netLog(json("share", "role" to r.name.lowercase(), "self" to sh.self.slot, "name" to sh.self.name, "t" to sh.sharedNow()))
+        // Who is in the lagoon as it starts here, so a log can account for every one of them.
+        netLog(json("scene", "self" to sh.self.slot, "ids" to RawJson(ns.scene.value.creatures.joinToString(",", "[", "]") { it.id.raw.toString() }),
+                // What this device simulates from the start (a guest's own fish), for the checks across devices.
+                "mine" to RawJson(ns.scene.value.creatures.filter { sh.ownerOf(it.id) == sh.self }.joinToString(",", "[", "]") { it.id.raw.toString() }),
+            ),
+        )
+    }
+
     private fun logEvent(e: ShareEvent) {
         val self = shared?.self?.slot ?: -1
         netLog(
@@ -1336,7 +1367,8 @@ class TankViewModel(
     fun release(speciesId: String) {
         val s = session ?: return
         val species = SpeciesCatalog.require(speciesId)
-        viewModelScope.launch { s.add(speciesId, species.addBatch, around = camera?.center) }
+        val around = camera?.center
+        viewModelScope.launch { onSession { s.add(speciesId, species.addBatch, around = around) } }
     }
 
     // ------------------------------------------------------------ drawn fish
@@ -1377,7 +1409,8 @@ class TankViewModel(
         val s = session ?: return
         val skin = state.value.draw.skin ?: return
         viewModelScope.launch {
-            val ok = s.addDrawn(skin, around = camera?.center)
+            val around = camera?.center
+            val ok = onSession { s.addDrawn(skin, around = around) }
             state.update { it.copy(draw = it.draw.copy(phase = if (ok) DrawPhase.RELEASED else DrawPhase.FULL, skin = if (ok) null else skin)) }
         }
     }
@@ -1402,7 +1435,7 @@ class TankViewModel(
     fun resetTank() {
         val s = session ?: return
         selected = null
-        viewModelScope.launch { s.reset() }
+        viewModelScope.launch { onSession { s.reset() } }
     }
 
     // ------------------------------------------------------------ settings & quality

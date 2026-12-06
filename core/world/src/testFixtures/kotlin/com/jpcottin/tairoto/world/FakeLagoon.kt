@@ -61,6 +61,13 @@ class FakeSim(
     var ledger = FoodLedger()
         private set
     var frozen = false
+    /** The shared tank's clock, which this simulation reads for the lease's end, as the native one does. */
+    var clock: () -> Double = { time }
+    private var leaseUntil = Double.POSITIVE_INFINITY
+    /** Let go when the lease ran out between two exchanges: handed back at the next. */
+    private val lapsed = ArrayList<NetCreature>()
+    /** The next exchange waits this long first, while the simulation steps on: a device whose ticks stall. */
+    var stallNextExchangeMs = 0L
     val problems = ArrayList<String>()
     var time = 0.0
     var exchanges = 0
@@ -91,6 +98,7 @@ class FakeSim(
 
     fun advance(dt: Float) {
         time += dt
+        enforceLease()
         if (frozen) return
         for (b in bodies.values) {
             if (b.cooldown > 0) b.cooldown -= dt
@@ -130,9 +138,26 @@ class FakeSim(
         food.entries.removeAll { (_, f) -> f.owned && f.mass <= 1e-6f }
     }
 
+    private fun enforceLease() {
+        if (clock() < leaseUntil) return
+        for ((id, b) in bodies) if (b.owned) {
+            b.owned = false
+            monitor.release(id, name)
+            lapsed += state(id, b)
+        }
+    }
+
     override suspend fun exchange(input: SimInput): SimOutput {
+        if (stallNextExchangeMs > 0) {
+            val ms = stallNextExchangeMs
+            stallNextExchangeMs = 0
+            delay(ms)
+        }
         exchanges++
-        val released = ArrayList<NetCreature>()
+        enforceLease()
+        val released = ArrayList<NetCreature>(lapsed)
+        lapsed.clear()
+        leaseUntil = input.leaseUntilS
         for (id in input.release) {
             val b = bodies[id] ?: continue
             if (!b.owned) continue
@@ -275,6 +300,7 @@ class FakeLagoon(
         tank = all.tank
         val sc = scene(tank)
         val d0 = Device(host, FakeSim("dev0", 0, tank, monitor, 100), 0.0)
+        d0.sim.clock = { now(d0) }
         devices += d0
         val s0 = TankSession(sc, host, Random(1))
         d0.session = s0
@@ -284,6 +310,7 @@ class FakeLagoon(
         for (i in 1 until screens.size) {
             val link = connect(i, "dev$i")
             val d = Device(link, FakeSim("dev$i", i, tank, monitor, 100 + i), clockOffsetS = 1000.0 * i + 0.37 * i)
+            d.sim.clock = { now(d) }
             devices += d
             val join = SharedTank.requestJoin(link, screens[i], 5_000, brings(i)) ?: error("dev$i got no answer")
             d.joinKey = join.key
@@ -308,6 +335,7 @@ class FakeLagoon(
         old.session = null
         val link = net!!.join("dev${i}b")
         val d = Device(link, FakeSim("dev${i}b", link.self.slot, tank, monitor, 200 + i), old.clockOffsetS)
+        d.sim.clock = { now(d) }
         val join = SharedTank.requestJoin(link, screens[i], 5_000, brings, if (withKey) old.joinKey else 0) ?: error("dev$i got no answer again")
         d.joinKey = join.key
         val s = TankSession(join.scene, link, Random(20 + i))

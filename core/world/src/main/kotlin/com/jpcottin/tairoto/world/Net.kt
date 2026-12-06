@@ -178,6 +178,13 @@ data class SimInput(
     val scents: List<NetScent>? = null,
     /** Taps on the glass of other devices. */
     val taps: List<Vec2> = emptyList(),
+    /**
+     * Until when this device may simulate its own creatures, on the shared
+     * lagoon's own clock, which the simulation reads too (in the app,
+     * System.nanoTime in seconds); infinite for the host. The simulation
+     * enforces it by itself, between exchanges, however late this one comes.
+     */
+    val leaseUntilS: Double = Double.POSITIVE_INFINITY,
 ) {
     val isEmpty: Boolean
         get() = release.isEmpty() && take.isEmpty() && ghosts.isEmpty() && ghostFood.isEmpty() && adoptFood.isEmpty() &&

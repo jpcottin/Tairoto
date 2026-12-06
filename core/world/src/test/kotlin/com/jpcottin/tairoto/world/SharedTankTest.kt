@@ -291,6 +291,54 @@ class SharedTankTest {
         assertEquals(3, lagoon.devices[0].shared!!.layout.value.placements.size)
     }
 
+    @Test fun `a device whose ticks stall while its simulation runs on lets go when its lease ends`() = runTest(timeout = 2.minutes) {
+        // As when Android starves the app's other threads but not its render thread: no tick for
+        // 5 s, so nothing tells the simulation the lease ran out. It must stop by itself, in time
+        // for the host taking over.
+        val lagoon = lagoon(listOf(phone, phone), chromis(30))
+        lagoon.start()
+        advanceTimeBy(6_000)
+        val (host, peer) = lagoon.devices
+        assertTrue(peer.sim.ownedCount() > 0)
+        peer.sim.stallNextExchangeMs = 5_000
+        advanceTimeBy(3_000)
+        assertEquals("let go while still stalled", 0, peer.sim.ownedCount())
+        advanceTimeBy(6_000)
+        assertTrue(host.events.any { it is ShareEvent.DeviceLost })
+        lagoon.assertNeverTwice()
+        lagoon.assertEachSimulatedOnce()
+    }
+
+    @Test fun `over a slow link the host grants a longer lease, and waits that much longer`() = runTest(timeout = 2.minutes) {
+        // Pings take 1.4 s to come back, as over emulated Bluetooth on a busy machine: with the
+        // usual 2 s lease from when a ping left, every gap between answers would end it.
+        val lagoon = lagoon(listOf(phone, phone), chromis(20), latencyMs = 700, jitterMs = 150)
+        lagoon.start()
+        advanceTimeBy(15_000)
+        // Then for a few seconds 3 s, the link all but stalled.
+        lagoon.net!!.latencyMs = 1_500
+        advanceTimeBy(4_000)
+        lagoon.net!!.latencyMs = 700
+        advanceTimeBy(15_000)
+        val lost = lagoon.devices.flatMap { d -> d.events.filterIsInstance<ShareEvent.DeviceLost>() }
+        assertTrue("devices dropped: $lost", lost.isEmpty())
+        val fenced = lagoon.devices.drop(1).flatMap { d -> d.events.filterIsInstance<ShareEvent.Fenced>().dropWhile { it.fenced }.filter { it.fenced } }
+        assertTrue("leases ran out: $fenced", fenced.isEmpty())
+        lagoon.assertNeverTwice()
+    }
+
+    @Test fun `the lease the host grants grows with the round trip and with stalls, up to a limit`() = runTest {
+        val lagoon = lagoon(listOf(phone), chromis(1))
+        lagoon.start()
+        val host = lagoon.devices[0].shared!!
+        val c = ShareConfig()
+        assertEquals("a quick link, no stalls: the usual lease", c.leaseS, host.leaseFor(null, null), 1e-9)
+        assertEquals(c.leaseS + 0.1, host.leaseFor(0.05, c.pingEveryTicks * c.tickS), 1e-9)
+        assertEquals("a 1.2 s round trip", c.leaseS + 2.4, host.leaseFor(1.2, null), 1e-9)
+        assertEquals("a 3 s stall", c.leaseS + 3.0 - c.pingEveryTicks * c.tickS, host.leaseFor(0.0, 3.0), 1e-9)
+        assertEquals("never past the limit", c.maxLeaseS, host.leaseFor(5.0, 10.0), 1e-9)
+    }
+
     @Test fun `every device slows down while a link is slow, and speeds up again after`() = runTest(timeout = 2.minutes) {
         val net = FakeNetwork(backgroundScope, { testScheduler.currentTime }, latencyMs = 15, jitterMs = 5)
         val lagoon = FakeLagoon(backgroundScope, { testScheduler.currentTime }, net, listOf(phone, phone, phone), chromis(20))
