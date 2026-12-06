@@ -39,6 +39,14 @@ struct NetIn {
     bool hasScents = false;
     std::vector<Scent> scents;
     std::vector<Vec2> taps;
+    /**
+     * Until when this device may simulate its own creatures (CLOCK_MONOTONIC,
+     * ns, the clock System.nanoTime reads), or INT64_MAX for as long as it
+     * likes (the host). Past it, the render thread releases them by itself,
+     * even if no exchange comes in to say so: a device whose other threads
+     * stall must not go on simulating what the host may have taken over.
+     */
+    int64_t leaseUntilNs = INT64_MAX;
 };
 
 /** What the network needs from the simulation after a tick's changes. */
@@ -164,6 +172,11 @@ private:
     double fpsWindowStart_ = 0;
     int fpsFrames_ = 0;
     double workAccum_ = 0;
+
+    // The lease (NetIn::leaseMs): when it runs out, and what it released since the last exchange.
+    int64_t leaseUntilNs_ = INT64_MAX;
+    std::vector<NetState> lapsed_;
+    void enforceLease();
 
     std::mutex statsMutex_;
     EngineStats stats_;

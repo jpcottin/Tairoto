@@ -33,7 +33,7 @@ object NetPacking {
         val h = intArrayOf(
             input.release.size, input.take.size, input.ghosts.size, input.ghostFood.size, input.adoptFood.size,
             input.releaseFood.size, input.bites.size, input.fed.size, if (input.scents != null) 1 else 0,
-            input.scents?.size ?: 0, input.taps.size,
+            input.scents?.size ?: 0, input.taps.size, if (input.leaseUntilS == Double.POSITIVE_INFINITY) 0 else 1,
         )
         val longs = LongList()
         input.release.forEach { longs += it.raw }
@@ -44,6 +44,7 @@ object NetPacking {
         input.releaseFood.forEach { longs += it }
         input.bites.forEach { longs += it.food; longs += it.creature.raw }
         input.fed.forEach { longs += it.creature.raw }
+        if (input.leaseUntilS != Double.POSITIVE_INFINITY) longs += leaseNs(input.leaseUntilS)
         val f = FloatList()
         input.take.forEach { t ->
             f += if (t.state != null) 1f else 0f
@@ -58,6 +59,9 @@ object NetPacking {
         input.taps.forEach { f += it.x; f += it.y }
         return Packed(h, longs.toArray(), f.toArray())
     }
+
+    /** The lease's end as native reads its clock (CLOCK_MONOTONIC, as System.nanoTime), in ns; 0 if already over. */
+    fun leaseNs(untilS: Double): Long = if (untilS <= 0.0) 0L else (untilS * 1e9).toLong()
 
     /** Reads what native answered; [input] gives the creatures the granted bites were for. */
     fun unpack(input: SimInput, header: IntArray, longs: LongArray, floats: FloatArray, ledger: DoubleArray): SimOutput {

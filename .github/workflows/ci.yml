@@ -177,6 +177,8 @@ jobs:
           echo "EMULATOR=$emulator" >> "$GITHUB_ENV"
       - name: Build the app and the relay
         run: ./gradlew :app:assembleDebug :relay:installDist
+      - name: Stop Gradle (the emulators need the CPUs and the memory)
+        run: ./gradlew --stop
       - name: Start two headless emulators drawing with lavapipe
         run: |
           # Two emulators drawing in software share four CPUs: the same phones in mm, a quarter of the pixels.
@@ -230,8 +232,18 @@ jobs:
         run: for i in 1 2 3; do ./gradlew -q help && exit 0; echo "retrying in 20 s"; sleep 20; done; exit 1
       - name: Put adb on the PATH
         run: echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Install the new emulator (preview)
+        # The new Android Emulator, still in preview (emulators/latest), beside the classic one (scripts/ci-emulator.sh takes EMULATOR).
+        run: |
+          # Unlike the classic one, it links PulseAudio, ALSA and X11 client libraries, even headless.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libpulse0 libasound2t64 libx11-6 libx11-xcb1 > /dev/null
+          emulator=$(scripts/install-new-emulator.sh)
+          echo "EMULATOR=$emulator" >> "$GITHUB_ENV"
       - name: Build the app and the relay
         run: ./gradlew :app:assembleDebug :relay:installDist
+      - name: Stop Gradle (the emulators need the CPUs and the memory)
+        run: ./gradlew --stop
       - name: Start two headless emulators drawing with lavapipe
         run: |
           # Two emulators drawing in software share four CPUs: the same phones in mm, a quarter of the pixels.

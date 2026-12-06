@@ -115,11 +115,24 @@ sealed interface Msg {
         @SerialName("f") val fenced: Boolean = false,
         /** How long this device's last ping took to come back, in ms (-1 before the first). */
         @SerialName("r") val rttMs: Int = -1,
+        /** The longest this device went lately between two pings, in ms (-1 before the second): how much it stalls. */
+        @SerialName("g") val gapMs: Int = -1,
     ) : Msg
 
-    /** The host's answer, with its time, and the [pace] it asks everyone to keep (1: full speed). */
+    /**
+     * The host's answer, with its time, and the [pace] it asks everyone to keep
+     * (1: full speed). [leaseS]: how long after sending its ping the device may
+     * simulate, longer over a slow link or for a device that stalls (the host
+     * then waits that much longer before taking over); 0 from a host that does
+     * not say, meaning [ShareConfig.leaseS].
+     */
     @Serializable @SerialName("pong")
-    data class Pong(val sent: Double, val host: Double, @SerialName("p") val pace: Int = 1) : Msg
+    data class Pong(
+        val sent: Double,
+        val host: Double,
+        @SerialName("p") val pace: Int = 1,
+        @SerialName("l") val leaseS: Double = 0.0,
+    ) : Msg
 
     /** The creatures a device simulates, as they were at shared time [t]. */
     @Serializable @SerialName("states")
