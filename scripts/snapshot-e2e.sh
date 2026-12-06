@@ -66,6 +66,15 @@ export AVD PORT IMAGE SNAPSHOTS=1 PIDFILE="$pidfile" CORES="${CORES:-4}"
 
 echo "== cold boot of a new $AVD ($IMAGE)"
 LOG="$OUT/emulator-1.log" "$here/ci-emulator.sh"
+# A Google APIs image is busy for a while after it boots (settings, accounts, Play): an app opened
+# then waits seconds for its first frame, and Android calls it not responding. Wait for it to settle.
+t0=$SECONDS
+for _ in $(seq 36); do
+    load=$(a shell cat /proc/loadavg | cut -d' ' -f1 | tr -d '\r')
+    python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < float(sys.argv[2]) else 1)' "$load" "$CORES" && break
+    sleep 5
+done
+echo "  settled after $((SECONDS - t0))s (load $load on $CORES cores)"
 a install -r -t "$APK" > /dev/null
 a shell am start -S -n "$PKG/.MainActivity" --ez tairoto.pulse true --ez tairoto.fresh true \
     --ez tairoto.hints false --ef tairoto.sound 0 > /dev/null
