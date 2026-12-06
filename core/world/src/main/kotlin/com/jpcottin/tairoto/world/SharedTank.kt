@@ -209,7 +209,7 @@ class SharedTank(
     private var lastOwned: List<NetCreature> = emptyList()
 
     /** The food ledger as of the last exchange. */
-    var ledger: FoodLedger = FoodLedger()
+    @Volatile var ledger: FoodLedger = FoodLedger()
         private set
 
     init {
