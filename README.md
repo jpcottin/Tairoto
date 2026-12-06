@@ -31,11 +31,11 @@ beat-and-glide swimming, an octopus on soft arms, a ray that buries itself) and
 a Vulkan renderer (procedural sand, caustics, refraction, soft shadows,
 creatures painted in shaders), under a Jetpack Compose app.
 
-> Work in progress: milestones 1 to 7 of 10. Solo lagoon, food and feeding,
-> bottom dwellers, arranging the lagoon, one lagoon across devices (relay,
-> Wi-Fi, Bluetooth), laying the screens out on the table, and the lagoon's
-> sound, live wallpaper and screensaver. Next: scanning drawn fish with the
-> camera, TV and Wear.
+> All ten planned milestones are in: solo lagoon, food and feeding, bottom
+> dwellers, arranging the lagoon, one lagoon across devices (relay, Wi-Fi,
+> Bluetooth, Wi-Fi Direct), laying the screens out on the table, the lagoon's
+> sound, live wallpaper and screensaver, drawing your own fish and scanning
+> it with the camera, TV and Wear OS, and day and night.
 
 Tahitian names are checked against a reference before they are used, and the
 source is noted next to each species in `Species.kt`.
@@ -340,9 +340,9 @@ through the computer: emulators share a simulated Bluetooth and Wi-Fi (netsim).
 Screens lie edge to edge: between two pictures lie both devices' frames (3 mm
 a phone, none for an emulator window, whose windows then join seamlessly).
 
-For now the screens lie side by side in the order they joined; the layout
-editor (milestone 6) will let you move them. A device that goes to the
-background leaves the lagoon, handing its creatures over.
+A screen that joins is laid beside the others in the order it joined; move
+it to where it really lies with the layout editor (below). A device that goes
+to the background leaves the lagoon, handing its creatures over.
 
 ### Laying the screens out
 
