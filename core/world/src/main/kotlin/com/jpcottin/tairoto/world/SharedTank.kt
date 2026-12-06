@@ -49,12 +49,19 @@ data class ShareConfig(
      */
     val leaseS: Double = 2.0,
     val lostS: Double = 2.5,
+    /**
+     * The longest lease the host grants. Over a slow link, or to a device that
+     * stalls, it grants more than [leaseS]: its round trip twice over and its
+     * longest stall, and waits as much longer before taking over.
+     */
+    val maxLeaseS: Double = 8.0,
     val maxFoodPerMessage: Int = 300,
     /** A finger leaving one screen and coming onto another this close in time is one swipe across both. */
     val swipePairS: Double = 0.5,
 ) {
     init {
         require(lostS > leaseS + 2 * tickS) { "the host must wait longer than a lease" }
+        require(maxLeaseS >= leaseS) { "the longest lease is at least the usual one" }
     }
 }
 
@@ -164,7 +171,13 @@ class SharedTank(
     private val remoteScents = HashMap<DeviceId, List<NetScent>>()
     private var scentsDirty = false
 
-    private var lastAnsweredPing: Double? = null
+    /** Until when (local time) the host's answers allow this device to simulate; null before the first. */
+    private var leaseEnd: Double? = null
+    /** When this device last pinged, and the longest it went between two pings lately, with when that was. */
+    private var lastPingAt: Double? = null
+    private val pingGaps = ArrayDeque<Pair<Double, Double>>()
+    /** The leases granted to each guest (when, how long), while one may still run (host only). */
+    private val granted = HashMap<DeviceId, ArrayDeque<Pair<Double, Double>>>()
 
     /** How much slower than usual states go out (1, 2, 4): the host's call, from the slowest link. */
 
@@ -228,14 +241,40 @@ class SharedTank(
     fun leaseValid(): Boolean {
         if (isHost) return true
         if (left || gone) return false
-        val last = lastAnsweredPing ?: return false
-        return now() - last < config.leaseS - 2 * config.tickS
+        val end = leaseEnd ?: return false
+        return now() < end
+    }
+
+    /** Until when this device may simulate (local time), for the simulation to enforce between ticks. */
+    private fun leaseUntilS(): Double = when {
+        isHost -> Double.POSITIVE_INFINITY
+        left -> Double.NEGATIVE_INFINITY
+        else -> leaseEnd ?: Double.NEGATIVE_INFINITY
+    }
+
+    /**
+     * The lease granted to [device] for the ping it just sent: the usual one,
+     * plus its round trip twice over and how much longer than usual it went
+     * between pings lately, up to [ShareConfig.maxLeaseS]. Host only.
+     */
+    internal fun leaseFor(rttS: Double?, gapS: Double?): Double {
+        val usualGap = config.pingEveryTicks * config.tickS
+        val extra = 2 * (rttS ?: 0.0) + ((gapS ?: usualGap) - usualGap).coerceAtLeast(0.0)
+        return (config.leaseS + extra).coerceIn(config.leaseS, config.maxLeaseS)
+    }
+
+    /** How long the host waits without a word from [device] before taking over: past any lease it may still hold. */
+    private fun lostAfter(device: DeviceId, local: Double): Double {
+        val q = granted[device] ?: return config.lostS
+        while (q.isNotEmpty() && q.first().first + q.first().second < local - config.maxLeaseS) q.removeFirst()
+        val longest = q.maxOfOrNull { it.second } ?: config.leaseS
+        return config.lostS + (longest - config.leaseS).coerceAtLeast(0.0)
     }
 
     /** When the lease ran out, in shared time (no later than [now]); [now] if there never was one. */
     private fun lapsedAt(now: Double): Double {
-        val last = lastAnsweredPing ?: return now
-        return minOf(now, clock.sharedTime(last + config.leaseS - 2 * config.tickS))
+        val end = leaseEnd ?: return now
+        return minOf(now, clock.sharedTime(end))
     }
 
     /** Should the local simulation simulate this creature right now? */
@@ -328,13 +367,17 @@ class SharedTank(
             }
             is Msg.Ping -> if (isHost) {
                 if (m.rttMs >= 0) peerRtt[from] = m.rttMs / 1000.0 to now()
-                send(Msg.Pong(m.sent, now(), pace), from)
+                val lease = leaseFor(m.rttMs.takeIf { it >= 0 }?.let { it / 1000.0 }, m.gapMs.takeIf { it >= 0 }?.let { it / 1000.0 })
+                granted.getOrPut(from) { ArrayDeque() }.addLast(now() to lease)
+                send(Msg.Pong(m.sent, now(), pace, lease), from)
             }
             is Msg.Pong -> if (fromHost) {
                 clock.onPong(m.sent, m.host, now())
                 lastRttS = now() - m.sent
                 pace = m.pace.coerceIn(1, config.maxPace)
-                lastAnsweredPing = maxOf(lastAnsweredPing ?: m.sent, m.sent)
+                val lease = if (m.leaseS > 0) minOf(m.leaseS, config.maxLeaseS) else config.leaseS
+                val end = m.sent + lease - 2 * config.tickS
+                leaseEnd = maxOf(leaseEnd ?: end, end)
                 if (fencedReported && leaseValid()) {
                     fencedReported = false
                     onEvent(ShareEvent.Fenced(sharedNow(), false))
@@ -606,6 +649,7 @@ class SharedTank(
         keys.values.removeAll { it == device }
         lastHeard.remove(device)
         fencedPeers.remove(device)
+        granted.remove(device)
         val results = registry.deviceLost(device)
         for (r in results) if (r is OwnershipResult.Accepted) {
             broadcast(Msg.Owner(r.id, r.ownership.owner, r.ownership.epoch))
@@ -676,6 +720,7 @@ class SharedTank(
             fed = fed,
             scents = if (scentsDirty) remoteScents.values.flatten() else null,
             taps = tapsIn.toList(),
+            leaseUntilS = leaseUntilS(),
         )
         ghostIn.clear()
         foodIn.clear()
@@ -703,7 +748,8 @@ class SharedTank(
         for (st in out.released) {
             lastState[st.id] = st to t
             val to = releasing[st.id]
-            onEvent(ShareEvent.Released(t, st.id, to))
+            // Not asked for: the simulation let it go when the lease ran out, between two ticks.
+            onEvent(ShareEvent.Released(if (st.id in release) t else lapsedAt(t), st.id, to))
             val cur = mirror[st.id] ?: continue
             if (to == null || cur.owner != self || !leaseValid()) continue
             // Gone since it was decided on: nobody to offer it to, so it simply swims on here.
@@ -733,7 +779,11 @@ class SharedTank(
         if (isHost) adjustPace(local)
         if (!isHost && !left && ticks % config.pingEveryTicks == 0L) {
             val rtt = lastRttS?.let { (it * 1000).toInt().coerceAtLeast(0) } ?: -1
-            send(Msg.Ping(local, fenced = !leaseValid(), rttMs = rtt), hostOf())
+            lastPingAt?.let { pingGaps.addLast(local to local - it) }
+            lastPingAt = local
+            while (pingGaps.isNotEmpty() && local - pingGaps.first().first > GAP_MEMORY_S) pingGaps.removeFirst()
+            val gap = pingGaps.maxOfOrNull { it.second }?.let { (it * 1000).toInt() } ?: -1
+            send(Msg.Ping(local, fenced = !leaseValid(), rttMs = rtt, gapMs = gap), hostOf())
         }
         if (!isHost && !left && !leaseValid() && !fencedReported) {
             // Said once, however the lease ran out: between two ticks, if this device was too busy
@@ -764,7 +814,7 @@ class SharedTank(
         }
         for (d in members()) {
             val heard = lastHeard[d] ?: local.also { lastHeard[d] = it }
-            if (local - heard > config.lostS) deviceLost(d, local)
+            if (local - heard > lostAfter(d, local)) deviceLost(d, local)
         }
     }
 
@@ -915,6 +965,8 @@ class SharedTank(
         private const val MAX_CLOCK_ERR_S = 1.0
         /** A device's word on how slow its link is counts this long. */
         private const val PACE_MEMORY_S = 3.0
+        /** A stall between two pings is remembered this long, for the lease the host grants (s). */
+        private const val GAP_MEMORY_S = 20.0
         /** Between slowing down twice: long enough for the first to show in the pings. */
         private const val PACE_UP_WAIT_S = 1.0
         /** Quick pings for this long before speeding up again. */

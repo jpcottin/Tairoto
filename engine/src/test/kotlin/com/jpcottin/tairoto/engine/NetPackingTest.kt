@@ -37,7 +37,7 @@ class NetPackingTest {
             taps = listOf(Vec2(5f, 6f)),
         )
         val p = NetPacking.pack(input)
-        assertArrayEquals(intArrayOf(1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1), p.header)
+        assertArrayEquals(intArrayOf(1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0), p.header)
         val seed = (-5L) and 0xFFFFFFFFL
         assertArrayEquals(
             longArrayOf(1, state.id.raw, 2, state.id.raw, food.id, seed, food.id, seed, 99, food.id, state.id.raw, state.id.raw),
@@ -57,9 +57,18 @@ class NetPackingTest {
 
     @Test fun `no scents and an empty input pack small`() {
         val p = NetPacking.pack(SimInput())
-        assertArrayEquals(IntArray(11), p.header)
+        assertArrayEquals(IntArray(12), p.header)
         assertEquals(0, p.longs.size)
         assertEquals(0, p.floats.size)
+    }
+
+    @Test fun `a lease goes last among the longs, in ns of the monotonic clock`() {
+        val p = NetPacking.pack(SimInput(release = listOf(EntityId(3)), leaseUntilS = 1234.5))
+        assertEquals(1, p.header[11])
+        assertArrayEquals(longArrayOf(3, 1_234_500_000_000L), p.longs)
+        val over = NetPacking.pack(SimInput(leaseUntilS = Double.NEGATIVE_INFINITY))
+        assertEquals("a lease already over", 1, over.header[11])
+        assertArrayEquals(longArrayOf(0), over.longs)
     }
 
     @Test fun `an output unpacks back into states, food, scents, wants and the bites granted`() {

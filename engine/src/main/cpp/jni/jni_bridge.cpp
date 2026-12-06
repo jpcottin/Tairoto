@@ -15,7 +15,7 @@ namespace {
 Engine* engine(jlong h) { return reinterpret_cast<Engine*>(h); }
 
 // The numbers of one creature, one piece of food, one scent, in NetPacking.kt's order.
-constexpr size_t kNetInHeader = 11;
+constexpr size_t kNetInHeader = 12;
 
 template <typename F> void readState(NetState& s, int64_t id, F&& f) {
     s.id = id;
@@ -175,6 +175,7 @@ JNIEXPORT jobjectArray JNICALL Java_com_jpcottin_tairoto_engine_NativeTank_nativ
         for (int i = 0; i < hd[6] && ok; i++) { uint32_t a = (uint32_t)lng(); biteIds.push_back({a, lng()}); }
         std::vector<int64_t> fedIds;
         for (int i = 0; i < hd[7] && ok; i++) fedIds.push_back(lng());
+        if (hd[11] != 0) in.leaseUntilNs = lng();
         for (int64_t id : takeIds) { bool has = flt() > 0.5f; in.take.push_back({state(id), has}); }
         for (int64_t id : ghostIds) { float age = flt(); in.ghosts.push_back({state(id), age}); }
         for (auto [id, seed] : ghostFoodIds) {
