@@ -267,3 +267,55 @@ jobs:
             build/share-e2e/
             ${{ runner.temp }}/emulator-*.log
           retention-days: 7
+
+  snapshot:
+    name: The lagoon through a quickboot snapshot (preview emulator, API ${{ matrix.api }})
+    runs-on: ubuntu-latest
+    # Reported, not required: the new emulator is still in preview, and its snapshots with it.
+    continue-on-error: true
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ['37.0', '37.2']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Accept the Android SDK licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+      - name: Fetch the build's plugins (the plugin portal sometimes fails a request)
+        run: for i in 1 2 3; do ./gradlew -q help && exit 0; echo "retrying in 20 s"; sleep 20; done; exit 1
+      - name: Put adb on the PATH
+        run: echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Install the new emulator (preview)
+        run: |
+          # Unlike the classic one, it links PulseAudio, ALSA and X11 client libraries, even headless.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libpulse0 libasound2t64 libx11-6 libx11-xcb1 psmisc > /dev/null
+          emulator=$(scripts/install-new-emulator.sh)
+          echo "EMULATOR=$emulator" >> "$GITHUB_ENV"
+      - name: Build the app
+        run: ./gradlew :app:assembleDebug
+      - name: Stop Gradle (the emulator needs the CPUs and the memory)
+        run: ./gradlew --stop
+      - name: Swim a minute, stop the emulator, start it again 40 s later from its snapshot, still swimming
+        run: >
+          IMAGE="system-images;android-${{ matrix.api }};google_apis_ps16k;x86_64"
+          AVD=Tairoto_Snap PORT=5554 RUN_S=60 GAP_S=40
+          scripts/snapshot-e2e.sh
+      - name: Keep the logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-${{ matrix.api }}
+          path: build/snapshot-e2e/
+          retention-days: 7

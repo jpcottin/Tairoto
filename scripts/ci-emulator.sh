@@ -8,6 +8,8 @@
 #   PORT=5714 AVD=Other scripts/ci-emulator.sh
 #   LCD_WIDTH=720 LCD_HEIGHT=1600 LCD_DENSITY=280 ...   # the same phone in mm, under half the pixels to draw
 #   ANDROID_SERIAL=emulator-5712 ./gradlew :app:connectedDebugAndroidTest
+#   SNAPSHOTS=1 PIDFILE=/tmp/emu.pid ...   # quickboot: load the AVD's snapshot if it has one, save one on `adb emu kill`
+#   SNAPSHOTS=1 RESTORE=1 ...              # coming back from that snapshot: the device is left exactly as it was
 set -euo pipefail
 AVD="${AVD:-Tairoto_CI}"
 PORT="${PORT:-5712}"
@@ -29,17 +31,23 @@ if [ ! -f "$avd_dir/config.ini" ]; then
     # `yes` dies of a broken pipe once sdkmanager is done: not a failure.
     if [ ${#need[@]} -gt 0 ]; then { yes || true; } | "$bin/sdkmanager" --install "${need[@]}" > /dev/null; fi
     [ -d "$imgdir" ] || { echo "the system image $IMAGE did not install" >&2; exit 1; }
+    # A 16 KB page image (google_apis_ps16k) is the google_apis tag with a page size.
+    tag=$(echo "$IMAGE" | cut -d';' -f3)
+    tags=$tag
+    case $tag in *_ps16k) tag=${tag%_ps16k}; tags="$tag,page_size_16kb" ;; esac
     # The AVD written out by hand: avdmanager's version must match the SDK's, a CI machine's often does not.
     mkdir -p "$avd_dir"
-    printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/%s.avd\ntarget=android-37\n' "$avd_dir" "$AVD" > "$HOME/.android/avd/$AVD.ini"
+    # The image's own platform (android-37.0, android-37.2): with a bare android-37 a 37.2 image would claim to be 37.0.
+    printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/%s.avd\ntarget=%s\n' "$avd_dir" "$AVD" "$(echo "$IMAGE" | cut -d';' -f2)" > "$HOME/.android/avd/$AVD.ini"
     cat > "$avd_dir/config.ini" <<CONFIG
 AvdId=$AVD
 avd.ini.displayname=$AVD
 abi.type=x86_64
 hw.cpu.arch=x86_64
-hw.cpu.ncore=2
+hw.cpu.ncore=${CORES:-2}
 image.sysdir.1=$(echo "$IMAGE" | tr ';' '/')/
-tag.id=$(echo "$IMAGE" | cut -d';' -f3)
+tag.id=$tag
+tag.ids=$tags
 PlayStore.enabled=false
 hw.lcd.width=${LCD_WIDTH:-1080}
 hw.lcd.height=${LCD_HEIGHT:-2400}
@@ -63,9 +71,12 @@ emulator="${EMULATOR:-$sdk/emulator/emulator}"
 version=$("$emulator" -version 2>/dev/null || true)
 echo "$version" | grep -m1 -i "emulator version" || true
 adb start-server > /dev/null 2>&1 || true
-"$emulator" -avd "$AVD" -port "$PORT" -gpu lavapipe -no-window -no-snapshot \
+snapshot=(-no-snapshot)
+[ "${SNAPSHOTS:-0}" = 1 ] && snapshot=()
+"$emulator" -avd "$AVD" -port "$PORT" -gpu lavapipe -no-window "${snapshot[@]}" \
     -no-audio -no-boot-anim -camera-back none -camera-front none > "${LOG:-/tmp/$AVD.log}" 2>&1 &
 emu=$!
+[ -n "${PIDFILE:-}" ] && echo "$emu" > "$PIDFILE"
 log="${LOG:-/tmp/$AVD.log}"
 booted() { [ "$(adb -s "$SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
 # Until it boots, or the emulator has gone (no KVM, a bad image): no point waiting ten minutes then.
@@ -79,6 +90,7 @@ if ! booted; then
     exit 1
 fi
 a() { adb -s "$SERIAL" "$@"; }
+if [ "${RESTORE:-0}" = 1 ]; then echo "$SERIAL is up again (lavapipe), left as it was"; exit 0; fi
 a shell settings put global window_animation_scale 0
 a shell settings put global transition_animation_scale 0
 a shell settings put global animator_duration_scale 0
