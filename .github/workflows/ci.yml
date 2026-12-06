@@ -307,10 +307,13 @@ jobs:
         run: ./gradlew :app:assembleDebug
       - name: Stop Gradle (the emulator needs the CPUs and the memory)
         run: ./gradlew --stop
+      # The same phone in mm, under half the pixels: drawn in software at full size on four
+      # CPUs the lagoon ran at 2 to 3 frames a second, and Android sometimes called it not responding.
       - name: Swim a minute, stop the emulator, start it again 40 s later from its snapshot, still swimming
         run: >
           IMAGE="system-images;android-${{ matrix.api }};google_apis_ps16k;x86_64"
           AVD=Tairoto_Snap PORT=5554 RUN_S=60 GAP_S=40
+          LCD_WIDTH=720 LCD_HEIGHT=1600 LCD_DENSITY=280
           scripts/snapshot-e2e.sh
       - name: Keep the logs and screenshots
         if: always()
