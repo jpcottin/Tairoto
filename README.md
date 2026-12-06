@@ -251,7 +251,7 @@ Every pull request, and every push to `main`, runs six jobs on GitHub Actions (`
   locally, on its own port), then the engine's own tests on the device.
 - **ui-tests-google-apis**: the same tests on a Google APIs 37.0 phone, run by
   the new Android Emulator, still in preview (`emulators/latest`, chosen with
-  `EMULATOR=` in `ci-emulator.sh`; ui-tests and bluetooth use the classic one).
+  `EMULATOR=` in `ci-emulator.sh`; ui-tests uses the classic one).
 - **two-emulators** (reported, not required): one lagoon on two AOSP 37.0
   emulators run by the new emulator: a finger swiped across both lays
   them side by side (`scripts/arrange-e2e.sh`), and fish change hands through
@@ -259,7 +259,7 @@ Every pull request, and every push to `main`, runs six jobs on GitHub Actions (`
   Two emulators drawing in software on the runner's four shared CPUs are
   sometimes too starved for it, so run both scripts locally before merging.
 - **bluetooth** (reported, not required): the sharing test over emulated
-  Bluetooth, on two emulators run by the classic emulator.
+  Bluetooth, on two emulators run by the new emulator.
 - **snapshot** (reported, not required), on Google APIs 37.0 and 37.2 phones
   run by the new emulator: the lagoon swims for a minute, the emulator stops
   (saving its quickboot snapshot), and 40 s later starts again from it. Tairoto
