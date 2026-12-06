@@ -8,6 +8,7 @@ import com.jpcottin.tairoto.data.AppSettings
 import com.jpcottin.tairoto.data.InMemoryLagoonStore
 import com.jpcottin.tairoto.data.LagoonStore
 import com.jpcottin.tairoto.data.SettingsStore
+import com.jpcottin.tairoto.engine.CreatureState
 import com.jpcottin.tairoto.engine.EngineStats
 import com.jpcottin.tairoto.engine.FoodKind
 import com.jpcottin.tairoto.engine.EngineSim
@@ -1466,6 +1467,8 @@ class TankViewModel(
         if (statsJob != null) return
         statsJob = viewModelScope.launch {
             var lastGovernorMs = 0L
+            var lastPulseMs = 0L
+            var lastPositions: Map<EntityId, CreatureState>? = null
             while (isActive) {
                 val stats = withContext(background) { engine.stats() }
                 val gpu = if (state.value.gpu.isEmpty() && stats.vulkan == VulkanState.RENDERING) {
@@ -1487,6 +1490,12 @@ class TankViewModel(
                 if (now - lastGovernorMs >= GOVERNOR_PERIOD_MS) {
                     lastGovernorMs = now
                     onPerfSample(stats, now)
+                }
+                if (options.pulse && now - lastPulseMs >= PULSE_PERIOD_MS) {
+                    lastPulseMs = now
+                    val creatures = withContext(background) { engine.snapshot() }
+                    netLog(Pulse.line(stats, lastPositions, creatures))
+                    lastPositions = creatures.associateBy { it.id }
                 }
                 delay(STATS_PERIOD_MS)
             }
@@ -1524,6 +1533,7 @@ class TankViewModel(
         const val HUD_IDLE_S = 6.0
         const val STATS_PERIOD_MS = 500L
         const val GOVERNOR_PERIOD_MS = 2_000L
+        const val PULSE_PERIOD_MS = 5_000L
         /** A window this much larger than any before (unfolding) widens the lagoon. */
         const val GROW_AREA_RATIO = 1.3f
         const val WARMUP_MS = 6_000L

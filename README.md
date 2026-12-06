@@ -233,13 +233,14 @@ adb shell am start -n com.jpcottin.tairoto/.MainActivity --ez tairoto.ci true --
 #       --es tairoto.population "day_octopus:1,hermit_crab:2"  --ef tairoto.zoom 2.5   (a close look)
 #       --es tairoto.decor "coral_head:1,giant_clam:2"   (these decorations, in a column down the middle)
 #       --ez tairoto.fresh true   (a new lagoon, the saved one left alone; ci, population and decor imply it)
+#       --ez tairoto.pulse true   (every 5 s a "pulse" line in files/net-log.jsonl: frames, time, creatures that moved)
 #       --es tairoto.share host|join --es tairoto.relay 10.0.2.2:7171 --es tairoto.session name
 #       --ez tairoto.trace true   (log every ownership message of a shared lagoon)
 ```
 
 ### Continuous integration
 
-Every pull request, and every push to `main`, runs five jobs on GitHub Actions (`.github/workflows/ci.yml`):
+Every pull request, and every push to `main`, runs six jobs on GitHub Actions (`.github/workflows/ci.yml`):
 
 - **checks**: the Kotlin unit tests (core, engine, view model, watch), the
   Compose screenshot tests, the native C++ tests on the host, and the debug and
@@ -259,6 +260,12 @@ Every pull request, and every push to `main`, runs five jobs on GitHub Actions (
   sometimes too starved for it, so run both scripts locally before merging.
 - **bluetooth** (reported, not required): the sharing test over emulated
   Bluetooth, on two emulators run by the classic emulator.
+- **snapshot** (reported, not required), on Google APIs 37.0 and 37.2 phones
+  run by the new emulator: the lagoon swims for a minute, the emulator stops
+  (saving its quickboot snapshot), and 40 s later starts again from it. Tairoto
+  must still be on the screen, the same process, drawing, with its creatures
+  swimming, which it says every 5 s when launched with `tairoto.pulse`
+  (`scripts/snapshot-e2e.sh`, which runs the same way locally).
 
 The pictures above come from `scripts/readme-media.sh`, recorded on emulators
 that draw on the computer's GPU.

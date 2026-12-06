@@ -40,6 +40,8 @@ data class LaunchOptions(
     val timeOfDay: TimeOfDay? = null,
     /** At most this many frames a second (tests on machines drawing in software). */
     val maxFps: Int? = null,
+    /** Every few seconds, one log line saying the lagoon lives: frames, simulated time, creatures that moved. */
+    val pulse: Boolean = false,
 ) {
     val deterministic: Boolean get() = ci
 
@@ -69,6 +71,7 @@ data class LaunchOptions(
         /** "local", "day" or "night". */
         const val TIME = "tairoto.time"
         const val FPS = "tairoto.fps"
+        const val PULSE = "tairoto.pulse"
 
         /** Reads `kind:count,kind:count` of decorations; unknown or malformed entries are skipped. */
         fun parseDecor(text: String?): Map<String, Int>? {
@@ -114,6 +117,7 @@ data class LaunchOptions(
                 maxFps = if (intent.hasExtra(FPS)) intent.getIntExtra(FPS, 0).takeIf { it in 1..240 } else null,
                 sound = if (intent.hasExtra(SOUND)) intent.getFloatExtra(SOUND, 0f).coerceIn(0f, 1f) else if (ci) 0f else null,
                 timeOfDay = TimeOfDay.parse(intent.getStringExtra(TIME)) ?: if (ci) TimeOfDay.DAY else null,
+                pulse = intent.getBooleanExtra(PULSE, false),
             )
         }
     }
