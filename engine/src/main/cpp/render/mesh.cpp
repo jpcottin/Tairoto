@@ -6,6 +6,8 @@ namespace dt {
 namespace {
 
 constexpr int kJ = Creature::kJoints;
+/** Length of a shark's pectoral fin along its blade, of the shark's length. */
+constexpr float kSharkPectoral = 0.15f;
 
 struct Emitter {
     Mesh& m;
@@ -297,17 +299,36 @@ void MeshBuilder::fish(const Creature& c, Mesh& m) {
             float spread = 0.95f + 0.38f * beat;  // from the body's side, swept back
             Vec2 out = rotate(perp(dir) * (float)side, (float)side * spread);
             Vec2 root = center[at] + perp(dir) * ((float)side * half[at] * 0.8f);
+            if (c.visual == Visual::BlacktipReefShark) {
+                // A shark's pectorals are sickles, held still: broad at the root, then a blade that
+                // sweeps back more and more to a narrow point, so the trailing edge curves in. From
+                // above they span about 30% of the shark's length, tip to tip: the leading edge is
+                // some 15% of it, and slopes down as well as back.
+                const int rows = 5;
+                Vec2 cl[rows];
+                float hw[rows], uu[rows], fr[rows];
+                const float taper[rows] = {1.0f, 0.85f, 0.6f, 0.32f, 0.04f};
+                Vec2 p = root;
+                for (int r = 0; r < rows; r++) {
+                    float t = (float)r / (rows - 1);
+                    Vec2 along = rotate(perp(dir) * (float)side, (float)side * (0.55f + 0.6f * std::pow(t, 1.5f)));
+                    if (r > 0) p += along * (kSharkPectoral * L / (rows - 1));
+                    cl[r] = p;
+                    hw[r] = L * 0.045f * taper[r];
+                    uu[r] = t;
+                    fr[r] = angleOf(along);
+                }
+                ribbon(fins, cl, hw, uu, fr, rows);
+                continue;
+            }
             const int rows = 3;
             Vec2 cl[rows];
             float hw[rows], uu[rows], fr[rows];
-            // A shark's pectorals are wings: long, broad at the root, swept back, barely moving.
-            const bool shark = c.visual == Visual::BlacktipReefShark;
-            float finLen = L * (shark ? 0.2f : 0.17f);
-            if (shark) out = rotate(perp(dir) * (float)side, (float)side * 0.75f);
+            const float finLen = L * 0.17f;
             for (int r = 0; r < rows; r++) {
                 float t = (float)r / (rows - 1);
                 cl[r] = root + out * (finLen * t);
-                hw[r] = L * (shark ? 0.05f : 0.045f) * (r == 0 ? (shark ? 1.0f : 0.6f) : (r == 1 ? 1.0f : (shark ? 0.3f : 0.55f)));
+                hw[r] = L * 0.045f * (r == 0 ? 0.6f : (r == 1 ? 1.0f : 0.55f));
                 uu[r] = t;
                 fr[r] = angleOf(out);
             }
@@ -331,8 +352,14 @@ void MeshBuilder::fish(const Creature& c, Mesh& m) {
                 p += fromAngle(ang) * (finLen / (rows - 1));
             }
             cl[r] = p;
-            // A shark's tail, seen from above, is a narrow blade (its lobes stand up and down).
-            hw[r] = lerp(half[kJ - 1] * 0.9f, L * (c.visual == Visual::BlacktipReefShark ? 0.06f : 0.15f), std::pow(t, 0.75f));
+            if (c.visual == Visual::BlacktipReefShark) {
+                // A shark's tail stands upright, its lobes up and down: from above, only the
+                // edge of the blade shows, a little narrower than the peduncle, to a point.
+                const float edge[rows] = {0.9f, 0.7f, 0.5f, 0.1f};
+                hw[r] = half[kJ - 1] * edge[r];
+            } else {
+                hw[r] = lerp(half[kJ - 1] * 0.9f, L * 0.15f, std::pow(t, 0.75f));
+            }
             uu[r] = t;
             fr[r] = ang + kPi;  // keep the frame pointing forward like the body
         }

@@ -523,3 +523,63 @@ TEST(Mesh, ADrawnFishRollsOverToShowItsOtherSideWhenItTurnsAround) {
     fresh.build(w, turned, m);
     EXPECT_FLOAT_EQ(1.0f, drawnLook(m, c).side);
 }
+
+TEST(Mesh, ASharksPectoralsSpanAboutAThirdOfItsLength) {
+    // Carcharhinus melanopterus seen from above: the pectorals reach about 30% of the
+    // length tip to tip (they were 43%, long paddles).
+    World w;
+    w.setTank({300, 400, 110});
+    w.setSeed(9);
+    SpeciesParams sp = SpeciesParams::greenChromis();
+    sp.schooling = 0; sp.bodyWidth = 0.15f; sp.turnRate = 1.1f; sp.cruiseBl = 0.45f; sp.burstBl = 2.0f;
+    w.spawn(1, Visual::BlacktipReefShark, Locomotion::Swim, sp, 120, 3, Vec3(150, 200, 50));
+    Mesh m;
+    float widest = 0, narrowest = 1e9f;
+    for (int s = 0; s < 600; s++) {
+        w.step(1.0f / 60.0f);
+        if (s % 20) continue;
+        MeshBuilder().build(w, cameraOver(w), m);
+        const Creature& c = *w.find(1);
+        Vec2 side = perp(fromAngle(c.heading));
+        float lo = 1e9f, hi = -1e9f;
+        for (auto& v : m.vertices) {
+            if (visualOf(v) != 17 || partOf(v) != kPartPectoralFin) continue;
+            float y = dot(Vec2(v.x, v.y) - c.joint[3], side);
+            lo = std::min(lo, y);
+            hi = std::max(hi, y);
+        }
+        ASSERT_LT(lo, 0.0f);
+        ASSERT_GT(hi, 0.0f);
+        widest = std::max(widest, hi - lo);
+        narrowest = std::min(narrowest, hi - lo);
+    }
+    EXPECT_LT(widest, 0.34f * 120);
+    EXPECT_GT(narrowest, 0.25f * 120);
+}
+
+TEST(Mesh, ASharksTailIsANarrowBladeFromAbove) {
+    // A shark's caudal fin stands upright: from above it is the edge of a blade, no wider
+    // than the peduncle and narrowing to a point (it was a fan, 12% of the length across).
+    World w;
+    w.setTank({300, 400, 110});
+    w.setSeed(9);
+    SpeciesParams sp = SpeciesParams::greenChromis();
+    sp.schooling = 0; sp.bodyWidth = 0.15f; sp.turnRate = 1.1f; sp.cruiseBl = 0.45f; sp.burstBl = 2.0f;
+    w.spawn(1, Visual::BlacktipReefShark, Locomotion::Swim, sp, 120, 3, Vec3(150, 200, 50));
+    Mesh m;
+    for (int s = 0; s < 600; s += 20) {
+        for (int k = 0; k < 20; k++) w.step(1.0f / 60.0f);
+        MeshBuilder().build(w, cameraOver(w), m);
+        // Ribbon rows come as three vertices: one edge, the middle, the other edge.
+        std::vector<float> rows;
+        for (size_t i = 0; i + 2 < m.vertices.size(); i += 3) {
+            const auto& a = m.vertices[i];
+            const auto& b = m.vertices[i + 2];
+            if (visualOf(a) != 17 || partOf(a) != kPartCaudalFin) continue;
+            rows.push_back(length(Vec2(a.x, a.y) - Vec2(b.x, b.y)));
+        }
+        ASSERT_EQ(4u, rows.size());
+        for (float wd : rows) EXPECT_LT(wd, 0.04f * 120);
+        EXPECT_LT(rows.back(), 0.3f * rows.front());
+    }
+}

@@ -466,7 +466,8 @@ object SpeciesCatalog {
         stomachMg = 60f,
         hungerPerSecond = 1f / 240f,
         bottomFeeder = false,
-        defaultCount = 1,
+        // Not in a new lagoon: at its size it fills a small screen. It is released from the list.
+        defaultCount = 0,
         addBatch = 1,
     )
 

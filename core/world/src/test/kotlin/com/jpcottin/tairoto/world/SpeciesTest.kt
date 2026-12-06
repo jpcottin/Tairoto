@@ -121,4 +121,10 @@ class SpeciesTest {
         // Not all at the same depth: the sergeants high, the goatfish near the sand.
         assertTrue(SpeciesCatalog.ScissortailSergeant.depthBand.endInclusive < SpeciesCatalog.YellowstripeGoatfish.depthBand.start)
     }
+
+    @Test fun `a shark does not start in the lagoon but can be released`() {
+        val shark = SpeciesCatalog.BlacktipReefShark
+        assertEquals(0, shark.defaultCount)
+        assertTrue(shark in SpeciesCatalog.all)
+    }
 }
