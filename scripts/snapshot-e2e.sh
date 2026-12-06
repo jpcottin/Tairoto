@@ -34,9 +34,11 @@ avd_dir="$HOME/.android/avd/$AVD.avd"
 pidfile="$OUT/emulator.pid"
 a() { adb -s "$SERIAL" "$@"; }
 failures=0
-check() { # check CONDITION-EXIT-CODE "what"
-    if [ "$1" = 0 ]; then echo "  ok    $2"; else echo "  FAIL  $2"; failures=$((failures + 1)); fi
+check() { # check "what" COMMAND...: a command that fails is a failed check, reported, not the end of the script
+    local what=$1; shift
+    if "$@"; then echo "  ok    $what"; else echo "  FAIL  $what"; failures=$((failures + 1)); fi
 }
+has_screen() { case $1 in *"$PKG/"*) return 0 ;; *) return 1 ;; esac; }
 pulses() { a exec-out run-as "$PKG" cat files/net-log.jsonl 2>/dev/null | grep '"ev":"pulse"' || true; }
 field() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2"; }
 
@@ -75,8 +77,10 @@ up_before=$(a shell cat /proc/uptime | cut -d' ' -f1 | tr -d '\r')
 before=$(pulses)
 n_before=$(printf '%s\n' "$before" | grep -c pulse || true)
 last_before=$(printf '%s\n' "$before" | tail -1)
+focus_before=$(a shell dumpsys window | grep -m1 mCurrentFocus || true)
 a exec-out screencap -p > "$OUT/1-before-stop.png"
 echo "  before the stop: pid $pid_before, up ${up_before}s, $n_before pulses, last $last_before"
+echo "  focus: $focus_before"
 
 echo "== stopping the emulator (it saves a quickboot snapshot)"
 stopped=$(date +%s)
@@ -110,31 +114,27 @@ echo "  after the start: pid ${pid_after:-none}, up ${up_after}s, $n_new new pul
 echo "  focus: $focus"
 
 echo "== checks"
-python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) > float(sys.argv[1]) else 1)' "$up_before" "$up_after"
-check $? "it came back from the snapshot, not a cold boot (uptime ${up_before}s before the stop, ${up_after}s after)"
-[ -n "$pid_after" ] && [ "$pid_after" = "$pid_before" ]
-check $? "Tairoto is the same process as before the stop (pid $pid_before, now ${pid_after:-gone})"
-case $focus in *"$PKG/"*) r=0 ;; *) r=1 ;; esac
-check $r "Tairoto has the screen"
-[ "$n_new" -ge 2 ]
-check $? "it kept saying the lagoon lives after the start ($n_new new pulses)"
+check "it came back from the snapshot, not a cold boot (uptime ${up_before}s before the stop, ${up_after}s after)" \
+    python3 -c 'import sys; sys.exit(0 if float(sys.argv[2]) > float(sys.argv[1]) else 1)' "$up_before" "$up_after"
+check "Tairoto is the same process as before the stop (pid $pid_before, now ${pid_after:-gone})" \
+    test -n "$pid_after" -a "$pid_after" = "$pid_before"
+check "Tairoto had the screen before the stop" has_screen "$focus_before"
+check "Tairoto has the screen after the start" has_screen "$focus"
+check "it kept saying the lagoon lives after the start ($n_new new pulses)" test "$n_new" -ge 2
 if [ -n "$last" ] && [ -n "$last_before" ]; then
     frames_before=$(field "$last_before" frames)
     frames=$(field "$last" frames)
     moved=$(field "$last" moved)
     compared=$(field "$last" compared)
     vulkan=$(field "$last" vulkan)
-    [ "$frames" -gt "$frames_before" ]
-    check $? "it draws: frames $frames_before before the stop, $frames now"
-    [ "$vulkan" = RENDERING ]
-    check $? "Vulkan is rendering ($vulkan)"
-    [ "$compared" -gt 0 ] && [ $((moved * 2)) -ge "$compared" ]
-    check $? "creatures are swimming: $moved of $compared moved in the last 5 s"
+    check "it draws: frames $frames_before before the stop, $frames now" test "$frames" -gt "$frames_before"
+    check "Vulkan is rendering ($vulkan)" test "$vulkan" = RENDERING
+    check "creatures are swimming: $moved of $compared moved in the last 5 s" test "$compared" -gt 0 -a $((moved * 2)) -ge "$compared"
 else
-    check 1 "it draws, and creatures swim (no pulse to read)"
+    check "it draws, and creatures swim (no pulse to read)" false
 fi
-cmp -s "$OUT/3-swimming-a.png" "$OUT/4-swimming-b.png" && r=1 || r=0
-check $r "the screen changes from one moment to the next"
+check "the screen changes from one moment to the next" \
+    bash -c '! cmp -s "$1" "$2"' _ "$OUT/3-swimming-a.png" "$OUT/4-swimming-b.png"
 
 if [ "${KEEP:-0}" != 1 ]; then a emu kill > /dev/null 2>&1 || true; wait_gone; fi
 if [ "$failures" -gt 0 ]; then echo "FAIL: $failures check(s)"; exit 1; fi
