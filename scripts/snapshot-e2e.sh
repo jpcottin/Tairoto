@@ -4,7 +4,8 @@
 # and 40 s later it starts again from that snapshot. Tairoto must still be on
 # the screen, the same process, drawing, and its creatures swimming: it logs a
 # "pulse" line every 5 s (launched with tairoto.pulse) with the frames drawn,
-# the time simulated and how many creatures moved since the line before.
+# the time simulated and how many creatures moved since the line before. The
+# performance overlay is on (tairoto.stats), so the screenshots show fps and frame time.
 #
 #   EMULATOR=~/Android/Sdk/emulators/latest/emulator scripts/snapshot-e2e.sh
 #   IMAGE="system-images;android-37.2;google_apis_ps16k;x86_64" AVD=Tairoto_Snap372 scripts/snapshot-e2e.sh
@@ -76,7 +77,7 @@ for _ in $(seq 36); do
 done
 echo "  settled after $((SECONDS - t0))s (load $load on $CORES cores)"
 a install -r -t "$APK" > /dev/null
-a shell am start -S -n "$PKG/.MainActivity" --ez tairoto.pulse true --ez tairoto.fresh true \
+a shell am start -S -n "$PKG/.MainActivity" --ez tairoto.pulse true --ez tairoto.stats true --ez tairoto.fresh true \
     --ez tairoto.hints false --ef tairoto.sound 0 > /dev/null
 await_app "$SERIAL" 180
 echo "== the lagoon swims for ${RUN_S}s"

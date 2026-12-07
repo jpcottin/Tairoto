@@ -265,7 +265,8 @@ Every pull request, and every push to `main`, runs six jobs on GitHub Actions (`
   (saving its quickboot snapshot), and 40 s later starts again from it. Tairoto
   must still be on the screen, the same process, drawing, with its creatures
   swimming, which it says every 5 s when launched with `tairoto.pulse`
-  (`scripts/snapshot-e2e.sh`, which runs the same way locally).
+  (`scripts/snapshot-e2e.sh`, which runs the same way locally). Its screenshots,
+  before the stop and after the restart, show the performance overlay.
 
 The pictures above come from `scripts/readme-media.sh`, recorded on emulators
 that draw on the computer's GPU.
