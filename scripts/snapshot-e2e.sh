@@ -68,14 +68,28 @@ export AVD PORT IMAGE SNAPSHOTS=1 PIDFILE="$pidfile" CORES="${CORES:-4}"
 echo "== cold boot of a new $AVD ($IMAGE)"
 LOG="$OUT/emulator-1.log" "$here/ci-emulator.sh"
 # A Google APIs image is busy for a while after it boots (settings, accounts, Play): an app opened
-# then waits seconds for its first frame, and Android calls it not responding. Wait for it to settle.
+# then waits seconds for its first frame, and Android calls it not responding. Wait for it to settle:
+# up at least 90 s (the rush does not always start at once, and the load average starts at 0), then
+# the load under the cores and the CPUs under 40% busy over 5 s, three times running.
+# (/proc/stat, not /proc/pressure/cpu, which the shell may not read.)
 t0=$SECONDS
-for _ in $(seq 36); do
-    load=$(a shell cat /proc/loadavg | cut -d' ' -f1 | tr -d '\r')
-    python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) < float(sys.argv[2]) else 1)' "$load" "$CORES" && break
-    sleep 5
+calm=0
+for _ in $(seq 60); do
+    read -r up load busy < <(a shell 'head -1 /proc/stat; sleep 5; head -1 /proc/stat; cat /proc/uptime /proc/loadavg' \
+        | tr -d '\r' | python3 -c '
+import sys
+a, b, up, la = [l.split() for l in sys.stdin.read().splitlines()[:4]]
+d = [int(y) - int(x) for x, y in zip(a[1:], b[1:])]
+idle = d[3] + d[4]
+print(up[0], la[0], round(100 * (1 - idle / max(1, sum(d)))))')
+    if python3 -c 'import sys; u,l,b,c=map(float,sys.argv[1:]); sys.exit(0 if u>=90 and l<c and b<40 else 1)' \
+        "$up" "$load" "${busy:-100}" "$CORES"; then
+        calm=$((calm + 1)); [ "$calm" -ge 3 ] && break
+    else
+        calm=0
+    fi
 done
-echo "  settled after $((SECONDS - t0))s (load $load on $CORES cores)"
+echo "  settled after $((SECONDS - t0))s (up ${up}s, load $load on $CORES cores, CPUs ${busy}% busy)"
 a install -r -t "$APK" > /dev/null
 a shell am start -S -n "$PKG/.MainActivity" --ez tairoto.pulse true --ez tairoto.stats true --ez tairoto.fresh true \
     --ez tairoto.hints false --ef tairoto.sound 0 > /dev/null
