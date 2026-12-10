@@ -1,6 +1,9 @@
 #include "engine/engine.h"
 
 #include <android/native_window.h>
+#if defined(__ANDROID__)
+#include <pthread.h>
+#endif
 
 #include <chrono>
 #include <future>
@@ -54,9 +57,12 @@ void Engine::runOnThread(std::function<void()> fn) {
 
 void Engine::setWindow(ANativeWindow* window) {
     if (window) ANativeWindow_acquire(window);
-    // Blocks: when the surface goes away the window must be released before
-    // the UI thread returns from its callback.
-    runOnThread([this, window] {
+    auto apply = [this, window] {
+        // If the engine is already shutting down, drop the acquired handle without attaching.
+        if (window && quit_) {
+            ANativeWindow_release(window);
+            return;
+        }
         // The same window again (Android reports every size change): nothing to tear down, the
         // renderer picks the new size up itself. Rebuilding would stall the UI thread for nothing.
         if (window && window == window_) {
@@ -75,7 +81,16 @@ void Engine::setWindow(ANativeWindow* window) {
             lastFrameNs_ = 0;
         }
         updateAudio();
-    });
+    };
+    if (window) {
+        // Attach asynchronously so Vulkan/swapchain init never blocks the UI thread on startup.
+        // Because queue_ is FIFO, any later setWindow(nullptr) waits behind this work before detaching.
+        post(std::move(apply));
+    } else {
+        // Blocks: when the surface goes away the window must be released before
+        // the UI thread returns from its callback.
+        runOnThread(std::move(apply));
+    }
 }
 
 void Engine::setMaxFps(int fps) {
@@ -290,6 +305,9 @@ std::vector<CreatureSnapshot> Engine::snapshot() {
 }
 
 void Engine::run() {
+#if defined(__ANDROID__)
+    pthread_setname_np(pthread_self(), "TairotoVulkan");
+#endif
     while (true) {
         std::deque<std::function<void()>> work;
         {

@@ -45,6 +45,7 @@
         android:supportsRtl="true"
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.Tairoto">
+        <profileable android:shell="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
