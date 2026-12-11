@@ -55,7 +55,7 @@ data class CreatureState(val id: EntityId, val x: Float, val y: Float, val z: Fl
 /**
  * The native tank: a render thread that owns the simulation and the Vulkan
  * renderer. Every call is a message to that thread, safe from any thread;
- * [setSurface] blocks until the window is attached or released.
+ * [setSurface] attaches asynchronously and blocks on `null` until the window is released.
  */
 class NativeTank : TankEngine {
     @Volatile private var handle: Long = nativeCreate()

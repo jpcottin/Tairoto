@@ -92,7 +92,7 @@ public:
     Engine();
     ~Engine();
 
-    /** Gives the engine a window to draw into (or takes it away with null). Blocks until done. */
+    /** Gives the engine a window to draw into (async) or takes it away with null (blocks until released). */
     void setWindow(ANativeWindow* window);
 
     void setTank(const Tank& t);
@@ -146,7 +146,7 @@ private:
     std::mutex mutex_;
     std::condition_variable wake_;
     std::deque<std::function<void()>> queue_;
-    bool quit_ = false;
+    std::atomic<bool> quit_{false};
 
     // Render-thread state.
     World world_;
