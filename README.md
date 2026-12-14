@@ -372,3 +372,9 @@ A guest brings its own lagoon: its fish and corals come in under its screen
 and go home with it when it leaves. The host never saves them.
 
     scripts/arrange-e2e.sh    # a real swipe across two emulators (adb input), checked from their logs
+
+## Privacy
+
+Tairoto collects nothing and sends nothing off the devices it runs on: no
+account, ads, analytics or tracking. Shared lagoons stay between devices
+nearby. See the [privacy policy](docs/PRIVACY.md).
