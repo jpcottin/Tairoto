@@ -16,7 +16,13 @@ PORT="${PORT:-5712}"
 IMAGE="${IMAGE:-system-images;android-37.0;default;x86_64}"
 SERIAL="emulator-$PORT"
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
-bin="$sdk/cmdline-tools/latest/bin"
+# The newest sdkmanager there is: once newer command-line tools are installed (scripts/install-new-emulator.sh
+# does, for the new emulator), they write the SDK's files in a format the older ones no longer read, and those
+# then fail to download a system image. A tool cannot replace itself, so the newer one may sit in latest-2.
+sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+for d in "$sdk"/cmdline-tools/latest*; do
+    [ -x "$d/bin/sdkmanager" ] && [ "$d/bin/sdkmanager" -nt "$sdkmanager" ] && sdkmanager="$d/bin/sdkmanager"
+done
 # The SDK's own adb: a CI machine may have none on its PATH.
 export PATH="$sdk/platform-tools:$PATH"
 
@@ -29,7 +35,7 @@ if [ ! -f "$avd_dir/config.ini" ]; then
     [ -x "$sdk/emulator/emulator" ] || need+=(emulator)
     [ -x "$sdk/platform-tools/adb" ] || need+=(platform-tools)
     # `yes` dies of a broken pipe once sdkmanager is done: not a failure.
-    if [ ${#need[@]} -gt 0 ]; then { yes || true; } | "$bin/sdkmanager" --install "${need[@]}" > /dev/null; fi
+    if [ ${#need[@]} -gt 0 ]; then { yes || true; } | "$sdkmanager" --install "${need[@]}" > /dev/null; fi
     [ -d "$imgdir" ] || { echo "the system image $IMAGE did not install" >&2; exit 1; }
     # A 16 KB page image (google_apis_ps16k) is the google_apis tag with a page size.
     tag=$(echo "$IMAGE" | cut -d';' -f3)
