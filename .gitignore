@@ -13,3 +13,6 @@ build/
 # Signing keys never go in the repository.
 *.jks
 *.keystore
+
+# Store listing screenshots and graphics, made locally for the Play Console.
+play_screenshots/

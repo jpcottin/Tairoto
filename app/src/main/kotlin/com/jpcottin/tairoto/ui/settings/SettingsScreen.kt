@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
@@ -54,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import com.jpcottin.tairoto.ui.theme.TairotoTheme
 import com.jpcottin.tairoto.world.QualityMode
 import com.jpcottin.tairoto.world.QualityTier
+
+/** The privacy policy Google Play links to; the app must link to it too. */
+const val PRIVACY_POLICY_URL = "https://github.com/jpcottin/Tairoto/blob/main/docs/PRIVACY.md"
 
 object SettingsTags {
     const val SCREEN = "settings_screen"
@@ -66,6 +70,7 @@ object SettingsTags {
     const val VOLUME = "settings_volume"
     const val WALLPAPER = "settings_wallpaper"
     const val SCREENSAVER = "settings_screensaver"
+    const val PRIVACY = "settings_privacy"
     fun time(t: TimeOfDay) = "settings_time_" + t.name.lowercase()
     fun quality(mode: QualityMode) = "settings_quality_" + when (mode) {
         QualityMode.Auto -> "auto"
@@ -259,6 +264,14 @@ fun SettingsContent(
                 Text("Tairoto ${ui.version}", style = MaterialTheme.typography.titleMedium)
                 Text("A Polynesian lagoon drawn with Vulkan, simulated in C++. Tairoto is Tahitian for lagoon.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (ui.gpu.isNotEmpty()) Text("GPU: ${ui.gpu}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val uriHandler = LocalUriHandler.current
+                // No browser (some TVs): the button does nothing, so the address is written out below it.
+                TextButton(
+                    onClick = { runCatching { uriHandler.openUri(PRIVACY_POLICY_URL) } },
+                    modifier = Modifier.testTag(SettingsTags.PRIVACY),
+                    contentPadding = PaddingValues(0.dp),
+                ) { Text("Privacy policy") }
+                Text(PRIVACY_POLICY_URL, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
