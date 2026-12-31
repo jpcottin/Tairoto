@@ -4,6 +4,9 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.width
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.test.espresso.device.DeviceInteraction.Companion.setBookMode
 import androidx.test.espresso.device.DeviceInteraction.Companion.setClosedMode
 import androidx.test.espresso.device.DeviceInteraction.Companion.setFlatMode
 import androidx.test.espresso.device.EspressoDevice.Companion.onDevice
@@ -93,6 +96,28 @@ class FoldTest {
             fold()
             compose.waitForTag(BottomSheetSceneStrategy.TAG)
             assertTrue("no pane once folded", !present(SheetTags.PANE))
+        }
+    }
+
+    /** Half-opened like a book, the lagoon alone runs across the hinge; with a pane open, each keeps to its side. */
+    @RequiresDeviceMode(DeviceMode.FLAT)
+    @RequiresDeviceMode(DeviceMode.BOOK)
+    @Test fun halfOpenedTheLagoonFillsTheScreenUntilAPaneOpens() {
+        AppLauncher.launch().use {
+            compose.waitForText(TankTags.COUNT) { it == "$creatures creatures" }
+            fun lagoonWidth() = compose.onNodeWithTag(TankTags.SURFACE).getBoundsInRoot().width
+            val flat = lagoonWidth()
+            onDevice().setBookMode()
+            Thread.sleep(3_000)  // the posture reaches the app a moment after the device
+            wake()
+            assertTrue("half-opened: ${lagoonWidth()} of $flat", lagoonWidth() == flat)
+
+            compose.onNodeWithTag(TankTags.ADD).performClick()
+            compose.waitForTag(SheetTags.PANE)
+            compose.waitUntil(10_000) { lagoonWidth() <= flat / 2 }
+
+            compose.onNodeWithTag(SheetTags.CLOSE).performClick()
+            compose.waitUntil(10_000) { !present(SheetTags.PANE) && lagoonWidth() == flat }
         }
     }
 
