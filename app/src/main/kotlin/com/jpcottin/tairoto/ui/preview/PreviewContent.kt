@@ -230,7 +230,7 @@ fun LagoonWithPanePreviewContent(
     share: ShareUi = PreviewData.shareStart,
     draw: DrawUi = DrawUi(),
 ) {
-    val directive = rememberLagoonDirective()
+    val directive = rememberLagoonDirective(paneOpen = true)
     val twoPane = directive.maxHorizontalPartitions > 1
     if (twoPane) {
         Row(Modifier.fillMaxSize()) {

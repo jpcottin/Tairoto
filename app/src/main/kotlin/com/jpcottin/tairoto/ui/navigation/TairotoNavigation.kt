@@ -80,13 +80,19 @@ data object DrawKey : NavKey
  * How many panes fit side by side: two on a tablet, an unfolded foldable or a
  * wide desktop window; one on a phone or a folded cover screen. Never stacked
  * one above the other: on a tall narrow window a pane takes the whole screen.
+ *
+ * With [paneOpen], two panes keep clear of a half-opened hinge, one on each
+ * side. The lagoon alone runs across it: avoiding the hinge would leave it one
+ * half of the screen and the other half empty.
  */
 @OptIn(ExperimentalMaterial3AdaptiveApi::class)
 @Composable
-fun rememberLagoonDirective(): PaneScaffoldDirective {
+fun rememberLagoonDirective(paneOpen: Boolean): PaneScaffoldDirective {
     val info = currentWindowAdaptiveInfoV2()
-    return remember(info) {
-        calculatePaneScaffoldDirective(info).copy(maxVerticalPartitions = 1, horizontalPartitionSpacerSize = 0.dp)
+    return remember(info, paneOpen) {
+        val directive = calculatePaneScaffoldDirective(info).copy(maxVerticalPartitions = 1, horizontalPartitionSpacerSize = 0.dp)
+        val sideBySide = paneOpen && directive.maxHorizontalPartitions > 1
+        if (sideBySide) directive else directive.copy(excludedBounds = emptyList())
     }
 }
 
@@ -102,7 +108,7 @@ fun rememberLagoonDirective(): PaneScaffoldDirective {
 fun TairotoNavigation(vm: TankViewModel) {
     val state by vm.ui.collectAsStateWithLifecycle()
     val backStack = rememberNavBackStack(TankKey)
-    val directive = rememberLagoonDirective()
+    val directive = rememberLagoonDirective(paneOpen = backStack.size > 1)
     val twoPane = directive.maxHorizontalPartitions > 1
     val supportingPane = rememberSupportingPaneSceneStrategy<NavKey>(directive = directive)
     val sheet = remember(twoPane) { BottomSheetSceneStrategy<NavKey>(enabled = !twoPane) }
